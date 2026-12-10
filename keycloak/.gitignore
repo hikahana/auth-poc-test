@@ -8,3 +8,5 @@
 crash.log
 # Backups (scripts/backup.sh)
 backups/
+# Python
+__pycache__/
