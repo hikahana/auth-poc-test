@@ -38,6 +38,8 @@ scripts/terraform.sh workspace select default >/dev/null
 export TF_WORKSPACE=e2e
 # Never touch the default workspace's (real) state from here.
 [ "$(scripts/terraform.sh workspace show)" = e2e ] || { echo "FAIL: not in the e2e workspace"; exit 1; }
+# Only test/e2e.tfvars and TF_VAR_*: a production terraform/terraform.tfvars must not be loaded.
+export TF_ISOLATE_VARS=1
 export TF_VAR_keycloak_admin_client_secret=$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET
 export TF_VAR_mock_upstream="{\"issuer\":\"$KC_HOSTNAME/realms/mock-google\",\"client_id\":\"nutfes-broker\",\"client_secret\":\"$E2E_MOCK_CLIENT_SECRET\"}"
 export TF_VAR_client_secrets="{\"e2e-confidential\":\"$E2E_CONFIDENTIAL_SECRET\"}"

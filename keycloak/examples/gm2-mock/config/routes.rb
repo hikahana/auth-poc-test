@@ -24,6 +24,8 @@ Rails.application.routes.draw do
   get 'api/v1/:screen/me', to: 'api/v1/me#show', constraints: screens
 
   # Local checks only: make the access token look expired so the next request refreshes it now
-  # instead of in 5 minutes.
-  post 'debug/:screen/expire_access_token', to: 'debug#expire_access_token', constraints: screens, as: :debug_expire
+  # instead of in 5 minutes. Never drawn outside development.
+  if Rails.env.development?
+    post 'debug/:screen/expire_access_token', to: 'debug#expire_access_token', constraints: screens, as: :debug_expire
+  end
 end

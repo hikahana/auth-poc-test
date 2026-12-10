@@ -18,8 +18,10 @@
 		respond 404
 	}
 
-	# What products and browsers need: login, tokens, discovery, keys, logout, theme files.
-	@public path /realms/* /resources/*
+	# What products and browsers need: login, tokens, discovery, keys, logout, theme files. Only
+	# the nutfes realm is named (an allow-list), so no other realm, and no spelling of "master"
+	# that Caddy and Keycloak might read differently, is reachable from outside.
+	@public path /realms/nutfes /realms/nutfes/* /resources/*
 	handle @public {
 		reverse_proxy keycloak:8080
 	}

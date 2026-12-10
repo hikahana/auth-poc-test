@@ -83,7 +83,15 @@ def post_form(browser, page_url, action_path):
 
 
 def expire(browser, screen):
-    resp = browser.request("POST", f"{APP}/debug/{screen}/expire_access_token")
+    """Presses the screen's "expire access token" button (with its CSRF token), without following
+    the redirect, so the refresh happens on the next request."""
+    page = browser.request("GET", f"{APP}/{screen}")
+    assert page.status == 200, f"/{screen}: {page.status}"
+    action = f"/debug/{screen}/expire_access_token"
+    m = re.search(r'<form[^>]*action="' + re.escape(action) + r'"[^>]*>(.*?)</form>', page.body, re.S)
+    assert m, f"no expire button on /{screen}"
+    token = re.search(r'name="authenticity_token" value="([^"]+)"', m.group(1)).group(1)
+    resp = browser.request("POST", APP + action, form={"authenticity_token": token})
     assert resp.status in (302, 303), resp.status
 
 
@@ -148,6 +156,18 @@ def run(restart):
               v.resp.status == 403 and v.url.startswith(f"{KC}/realms/nutfes/"), f"{v.resp.status} {v.url}")
         check(f"and has no GM2 session there", me(o, screen)[0] == 401)
     check(f"{outsider} has no Keycloak account", accounts_for(admin, outsider) == [])
+
+    section("Two tabs logging in at once (one login per state)")
+    t = Browser()
+    first = t.request("GET", f"{APP}/auth/admin/login?return_to=/admin/groups/7")
+    second = t.request("GET", f"{APP}/auth/user/login?return_to=/user/applications/8")
+    v1 = visit(t, urllib.parse.urljoin(APP, first.location), "hanako")
+    v2 = visit(t, urllib.parse.urljoin(APP, second.location))
+    check("the tab that started first still finishes its login (the second did not overwrite it)",
+          v1.url == f"{APP}/admin/groups/7", v1.url)
+    check("and the second tab finishes too", v2.url == f"{APP}/user/applications/8", v2.url)
+    v = visit(t, f"{APP}/auth/admin/callback?code=x&state=" + "A" * 32)
+    check("a callback with an unknown state is refused", v.resp.status == 400, v.resp.status)
 
     section("Return-to stays inside the app")
     v = visit(Browser(), f"{APP}/auth/admin/login?return_to=//evil.example/x", "hanako")

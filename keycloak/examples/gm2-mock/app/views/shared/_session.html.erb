@@ -13,7 +13,7 @@
       <tr><th>更新した回数</th><td><%= s.refresh_count %><%= s.last_refreshed_at ? "（最後 #{l(s.last_refreshed_at, format: '%H:%M:%S')}）" : '' %></td></tr>
     </table>
     <div class="row">
-      <%= button_to 'アクセストークンを期限切れにする（次の表示で更新）', debug_expire_path(key), method: :post %>
+      <%= button_to 'アクセストークンを期限切れにする（次の表示で更新）', debug_expire_path(key), method: :post if Rails.env.development? %>
       <%= button_to 'ログアウト', auth_logout_path(key), method: :post %>
     </div>
   <% else %>

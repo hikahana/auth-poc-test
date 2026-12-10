@@ -119,7 +119,7 @@ scripts/terraform.sh apply
 docker compose -f compose.yaml -f compose.https.yaml up -d --build --wait
 ```
 
-- 公開するのは `/realms/*` と `/resources/*` だけ。管理画面と管理 API（`/admin/*`）、管理者がログインする master realm
+- 公開するのは `/realms/nutfes/*` と `/resources/*` だけ（使う realm を名前で許可し、それ以外の realm や、`master;x`・`nutfes/../master` のような書き方は 404）。管理画面と管理 API（`/admin/*`）、管理者がログインする master realm
   （`/realms/master/*`）は `ADMIN_ALLOWED_CIDRS` からだけ開ける（それ以外には 404）。master realm を公開すると、
   管理者のパスワードを外から試せてしまうため。同じサーバ上から開く場合、Docker を経由するので送信元は Docker のゲートウェイのアドレス（多くは `172.16.0.0/12` の中）になる
 - 証明書は、既定では Let's Encrypt から取る（ドメインの 80/443 がインターネットから届く必要がある）。届かない場合は、

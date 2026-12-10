@@ -108,7 +108,13 @@ export TF_VAR_client_secrets="{\"gm2-admin\":\"$GM2_ADMIN_CLIENT_SECRET\",\"gm2-
 echo "== Terraform (workspace $tf_workspace)"
 scripts/terraform.sh init -input=false >/dev/null
 scripts/terraform.sh workspace new "$tf_workspace" >/dev/null 2>&1 || true
+# "workspace new" also selects it, and that is saved; leave the default selected for anyone running
+# Terraform by hand here (production), and pick ours through TF_WORKSPACE instead.
+scripts/terraform.sh workspace select default >/dev/null
 export TF_WORKSPACE=$tf_workspace
+[ "$(scripts/terraform.sh workspace show)" = "$tf_workspace" ] || { echo "FAIL: not in the $tf_workspace workspace"; exit 1; }
+# Our values only: a production terraform/terraform.tfvars in this checkout must not be loaded.
+export TF_ISOLATE_VARS=1
 scripts/terraform.sh apply -input=false -auto-approve >/dev/null
 echo "  applied"
 

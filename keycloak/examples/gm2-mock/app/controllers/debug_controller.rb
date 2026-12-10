@@ -1,10 +1,8 @@
 # frozen_string_literal: true
 
-# Local checks only. Marks the access token as expired so the next request refreshes it now,
-# instead of waiting the 5 minutes of AUTH-8.
+# Local checks only (the route exists in development only). Marks the access token as expired so
+# the next request refreshes it now, instead of waiting the 5 minutes of AUTH-8.
 class DebugController < ApplicationController
-  skip_forgery_protection
-
   def expire_access_token
     s = load_app_session(params[:screen])
     return head(:not_found) unless s

@@ -3,15 +3,21 @@
 class AuthController < ApplicationController
   skip_forgery_protection only: :backchannel_logout
 
+  # Logins in progress at once in one browser (e.g. both screens opened in two tabs). Older ones
+  # are dropped so the cookie stays small.
+  MAX_PENDING_LOGINS = 5
+
   # GET /auth/:screen/login?return_to=/admin/groups/1
   # The page to come back to is kept on the server with the state, not passed through Keycloak:
-  # the redirect URI registered in Keycloak is fixed (AUTH-6).
+  # the redirect URI registered in Keycloak is fixed (AUTH-6). Each login in progress is kept
+  # under its own state, so two tabs logging in at once do not overwrite each other.
   def login
     client = OidcClient.for(params[:screen])
     verifier = SecureRandom.urlsafe_base64(48)
     login = { 'screen' => client.key, 'state' => SecureRandom.urlsafe_base64(24), 'nonce' => SecureRandom.urlsafe_base64(24),
               'verifier' => verifier, 'return_to' => safe_return_to(params[:return_to], client.home) }
-    session[:oidc_login] = login
+    pending = (session[:oidc_logins] || {}).to_a.last(MAX_PENDING_LOGINS - 1).to_h
+    session[:oidc_logins] = pending.merge(login['state'] => login)
     challenge = Base64.urlsafe_encode64(OpenSSL::Digest::SHA256.digest(verifier), padding: false)
     redirect_to client.authorization_url(state: login['state'], nonce: login['nonce'], code_challenge: challenge)
   rescue OidcClient::Unavailable
@@ -21,9 +27,11 @@ class AuthController < ApplicationController
   # GET /auth/:screen/callback?code=...&state=...
   def callback
     client = OidcClient.for(params[:screen])
-    login = session.delete(:oidc_login)
-    unless login && login['screen'] == client.key &&
-           ActiveSupport::SecurityUtils.secure_compare(login['state'].to_s, params[:state].to_s)
+    # Only the login this callback belongs to is taken out; others in progress stay.
+    pending = session[:oidc_logins] || {}
+    login = pending.find { |state, _| ActiveSupport::SecurityUtils.secure_compare(state, params[:state].to_s) }&.last
+    session[:oidc_logins] = pending.except(login['state']) if login
+    unless login && login['screen'] == client.key
       return render_error(:bad_request, 'ログインの途中で状態が失われました。もう一度ログインしてください。')
     end
     return render_error(:forbidden, "ログインできませんでした（#{params[:error]}）。") if params[:error].present?
