@@ -1,0 +1,133 @@
+variable "keycloak_url" {
+  description = "Base URL Terraform reaches Keycloak at (directly, not through the public proxy)."
+  type        = string
+  default     = "http://localhost:8080"
+}
+
+variable "public_url" {
+  description = "KC_HOSTNAME: the public base URL products see. Defaults to keycloak_url. Only used for outputs."
+  type        = string
+  default     = null
+}
+
+variable "keycloak_admin_client_id" {
+  description = "Master-realm client with admin rights (KC_BOOTSTRAP_ADMIN_CLIENT_ID at first)."
+  type        = string
+  default     = "terraform"
+}
+
+variable "keycloak_admin_client_secret" {
+  type      = string
+  sensitive = true
+}
+
+variable "realm_name" {
+  description = "The realm. Part of the issuer URL; changing it later breaks every product."
+  type        = string
+  default     = "nutfes"
+}
+
+# AUTH-8. Products follow the Keycloak session: they refresh the access token when it runs out and
+# end their own session when Keycloak refuses. Users log in again when the SSO session ends.
+variable "sso_session_idle_timeout" {
+  description = "How long a login lasts without use."
+  type        = string
+  default     = "24h"
+}
+
+variable "sso_session_max_lifespan" {
+  description = "How long a login lasts at most."
+  type        = string
+  default     = "24h"
+}
+
+variable "access_token_lifespan" {
+  description = "Worst-case delay before a disabled user is locked out of a product that missed the back-channel logout."
+  type        = string
+  default     = "5m"
+}
+
+variable "email_pattern" {
+  description = <<-EOT
+    Java regex the whole Google address must match, ignoring case (AUTH-2). The default is the
+    Firebase PoC's rule: any address ending in .nutfes@gmail.com. To require the two-digit
+    entry year, use "^\\d{2}\\.[^@\\s]+\\.nutfes@gmail\\.com$".
+  EOT
+  type        = string
+  default     = "^[^@\\s]+\\.nutfes@gmail\\.com$"
+}
+
+variable "google_client_id" {
+  description = "OAuth client ID from Google Cloud (a Web application client)."
+  type        = string
+  default     = null
+}
+
+variable "google_client_secret" {
+  type      = string
+  sensitive = true
+  default   = null
+}
+
+variable "mock_upstream" {
+  description = <<-EOT
+    TESTS ONLY. Puts an arbitrary OIDC provider (another Keycloak realm) in Google's place, under
+    the same alias, so the whole login can be exercised without Google. Refused unless
+    keycloak_url is localhost.
+  EOT
+  type = object({
+    issuer        = string
+    client_id     = string
+    client_secret = string
+  })
+  # Not sensitive: it decides count, and its secret is a throwaway test value.
+  default = null
+}
+
+variable "clients" {
+  description = <<-EOT
+    One OIDC client per product screen (AUTH-6), keyed by client_id. All share the realm, so a
+    person logged in on one screen opens the others without logging in again, as the same
+    account. "confidential" for products with a server (needs an entry in client_secrets),
+    "public" for browser-only ones. URIs are matched exactly; wildcards are rejected.
+  EOT
+  type = map(object({
+    name                      = string
+    description               = optional(string, "")
+    type                      = string
+    redirect_uris             = list(string)
+    post_logout_redirect_uris = optional(list(string), [])
+    web_origins               = optional(list(string), [])
+    backchannel_logout_url    = optional(string, "")
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for c in values(var.clients) : contains(["confidential", "public"], c.type)])
+    error_message = "Each client's type must be \"confidential\" or \"public\"."
+  }
+  validation {
+    condition     = alltrue([for c in values(var.clients) : length(c.redirect_uris) > 0])
+    error_message = "Each client needs at least one redirect URI."
+  }
+  validation {
+    condition = alltrue([
+      for c in values(var.clients) : alltrue([
+        for u in concat(c.redirect_uris, c.post_logout_redirect_uris, c.web_origins) : !strcontains(u, "*")
+      ])
+    ])
+    error_message = "Redirect URIs, post-logout redirect URIs and web origins must not contain wildcards."
+  }
+}
+
+variable "client_secrets" {
+  description = "client_secret of each confidential client, keyed by client_id. Never put these in a file in git."
+  type        = map(string)
+  sensitive   = true
+  default     = {}
+
+  validation {
+    condition     = alltrue([for s in values(var.client_secrets) : length(s) >= 32])
+    error_message = "Client secrets must be at least 32 characters (openssl rand -base64 32)."
+  }
+}

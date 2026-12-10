@@ -1,0 +1,22 @@
+<% s = app_session %>
+<section class="panel <%= key %>">
+  <h2><%= key == 'admin' ? '管理画面のログイン（client gm2-admin）' : 'ユーザー画面のログイン（client gm2-user）' %></h2>
+  <% if s %>
+    <table>
+      <tr><th>名前</th><td><%= s.user.name %></td></tr>
+      <tr><th>メール</th><td><%= s.user.email %></td></tr>
+      <tr><th>users.id</th><td><%= s.user.id %></td></tr>
+      <tr><th>iss</th><td><code><%= s.user.oidc_issuer %></code></td></tr>
+      <tr><th>sub</th><td><code><%= s.user.oidc_subject %></code></td></tr>
+      <tr><th>Keycloak の sid</th><td><code><%= s.keycloak_sid %></code></td></tr>
+      <tr><th>アクセストークンの期限</th><td><%= l(s.access_token_expires_at, format: '%H:%M:%S') %>（切れたら次の操作で更新）</td></tr>
+      <tr><th>更新した回数</th><td><%= s.refresh_count %><%= s.last_refreshed_at ? "（最後 #{l(s.last_refreshed_at, format: '%H:%M:%S')}）" : '' %></td></tr>
+    </table>
+    <div class="row">
+      <%= button_to 'アクセストークンを期限切れにする（次の表示で更新）', debug_expire_path(key), method: :post if Rails.env.development? %>
+      <%= button_to 'ログアウト', auth_logout_path(key), method: :post %>
+    </div>
+  <% else %>
+    <p class="muted">ログインしていません。</p>
+  <% end %>
+</section>
