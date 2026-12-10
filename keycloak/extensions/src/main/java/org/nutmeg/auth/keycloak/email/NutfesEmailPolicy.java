@@ -13,11 +13,18 @@ public final class NutfesEmailPolicy {
 
     public static final String DEFAULT_PATTERN = "^[^@\\s]+\\.nutfes@gmail\\.com$";
 
+    /**
+     * What a refused person sees, whatever the reason: only that this address cannot sign in. It
+     * must not hint at which addresses are allowed (the reason is in the login event, for
+     * administrators).
+     */
+    public static final String REFUSED_MESSAGE = "nutfesEmailRefused";
+
     public enum Decision {
         ALLOWED("allowed", null),
         /** Without this check, anyone could claim someone else's NUTFes address. */
-        EMAIL_UNVERIFIED("email_unverified", "nutfesEmailUnverified"),
-        NOT_NUTFES_EMAIL("not_nutfes_email", "nutfesEmailNotAllowed");
+        EMAIL_UNVERIFIED("email_unverified", REFUSED_MESSAGE),
+        NOT_NUTFES_EMAIL("not_nutfes_email", REFUSED_MESSAGE);
 
         /** Same status names as the PoC's /v1/auth/verify, so logs read the same. */
         public final String reason;

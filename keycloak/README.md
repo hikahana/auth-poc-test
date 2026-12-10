@@ -32,7 +32,7 @@ keycloak/
 | ID | 実装 | E2E で確かめていること |
 |---|---|---|
 | AUTH-1 | ブラウザのフローを「既存のセッション」か「Google へ直接リダイレクト」だけにした（`nutfes-browser`）。パスワードの画面はない | ログインを押すと Keycloak の画面を出さずに Google へ行く。パスワードでのトークン取得は拒否される |
-| AUTH-2 | 独自の Authenticator `nutfes-email-policy` を、初回ログインのフローの先頭と、2 回目以降のログインのフロー（post broker login）に置いた。`email_verified` が true で、アドレスが正規表現に合うときだけ通す | `taro@gmail.com`、`….nutfes@gmail.com.example.com`、未確認のアドレスが 403 とメッセージで拒否され、Keycloak にアカウントが作られない。どの client からでも拒否される |
+| AUTH-2 | 独自の Authenticator `nutfes-email-policy` を、初回ログインのフローの先頭と、2 回目以降のログインのフロー（post broker login）に置いた。`email_verified` が true で、アドレスが正規表現に合うときだけ通す | `taro@gmail.com`、`….nutfes@gmail.com.example.com`、未確認のアドレスが 403 と「このメールアドレスではログインできません」で拒否され（どのアドレスなら入れるかは画面に出さない）、Keycloak にアカウントが作られない。どの client からでも拒否される |
 | AUTH-3 | 初回ログインのフローは「アドレスの判定 → アカウントを作成」だけ。プロフィールの確認画面は挟まない。姓・名を任意にし、プロフィールの入力を求める必須アクション（`VERIFY_PROFILE`）を切った | 初回ログインで何も聞かれずにアカウントができ、Google と紐付く |
 | AUTH-4 | 独自のイベントリスナー `nutfes-disabled-user-logout`。管理画面でユーザーを無効化した、その更新の中で、管理画面の「サインアウト」と同じ処理をする（それまでのトークンの失効、各セッションの終了と、プロダクトへの Back-Channel Logout、オフラインセッションの削除） | 無効化した瞬間にセッションが 0 になる。Back-Channel Logout が届く。リフレッシュ・userinfo・introspection・新しいログインがすべて拒否される。アカウントは作り直されない |
 | AUTH-5 | クライアントの client scope を `basic`（sub）・`email`（email, email_verified）・`profile`（name）だけにした。`roles` を外し、`full_scope_allowed = false` | ID トークンの `iss`・`aud`・`sub`（Keycloak のユーザー ID）・`email`・`email_verified`・`name`。ID トークンにもアクセストークンにも `realm_access`・`resource_access`・`groups`・`roles` がない |

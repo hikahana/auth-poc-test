@@ -17,6 +17,7 @@ import hashlib
 import http.cookiejar
 import http.server
 import json
+import re
 import os
 import secrets
 import sys
@@ -57,8 +58,8 @@ GOOGLE_USERS = {
     "lookalike": ("22.evil.nutfes@gmail.com.example.com", True, "Evil", "Twin"),
 }
 
-MSG_NOT_ALLOWED = "このGoogleアカウントではログインできません"
-MSG_UNVERIFIED = "メールアドレスは確認されていないため"
+# A refused address is only told it cannot sign in: nothing hints at which addresses are allowed.
+MSG_REFUSED = "このメールアドレスではログインできません"
 
 
 # --- HTTP plumbing ---------------------------------------------------------------------------
@@ -343,11 +344,13 @@ def run():
     check("password grant is refused", status in (400, 401) and body.get("error") == "unauthorized_client", f"{status} {body}")
 
     section("AUTH-2 address check (rejected people get no account)")
-    for user, message in [("outsider", MSG_NOT_ALLOWED), ("lookalike", MSG_NOT_ALLOWED), ("unverified", MSG_UNVERIFIED)]:
+    for user in ("outsider", "lookalike", "unverified"):
         email = GOOGLE_USERS[user][0]
         r = login(user, CONFIDENTIAL, CONFIDENTIAL_REDIRECT)
-        check(f"{email} is rejected with 403 and a message", r.code is None and r.status == 403 and message in (r.page or ""),
-              f"status={r.status} code={r.code} redirect={r.redirect}")
+        check(f"{email} is rejected with 403 and only told this address cannot sign in", r.code is None and r.status == 403
+              and MSG_REFUSED in (r.page or ""), f"status={r.status} code={r.code} redirect={r.redirect}")
+        check("and the page does not say which addresses are allowed",
+              not re.search(r"\.nutfes|実行委員|委員会|committee", re.sub(r"<[^>]+>", " ", r.page or ""), re.I))
         check(f"{email} has no Keycloak account", admin.user_by_email(email) is None)
 
     section("AUTH-3 account created on first login, nothing asked")

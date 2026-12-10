@@ -157,7 +157,7 @@ python3 real_google_check.py logout
 - GM2 のユーザーは 1 人（キーは nutfes の issuer と Keycloak の ID）。両方の画面のセッションがその 1 人を指し、同じ `sid` に属する
 
 **実行委員以外のアカウント**
-- 管理画面でもユーザー画面でも、Google でのログインのあと Keycloak が拒否した（理由 `not_nutfes_email`。画面には「委員会のアカウントでログインしてください」）
+- 管理画面でもユーザー画面でも、Google でのログインのあと Keycloak が拒否した（理由 `not_nutfes_email`。画面には「このメールアドレスではログインできません」とだけ出し、どのアドレスなら入れるかは示さない）
 - Keycloak にも GM2 にも、そのアカウントは作られなかった
 
 **無効化**
