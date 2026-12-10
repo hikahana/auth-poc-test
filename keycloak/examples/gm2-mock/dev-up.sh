@@ -69,7 +69,7 @@ echo "== Keycloak (project $auth_project, $kc_url)"
 
 # On a new database Keycloak answers 503 ("Bootstrap in progress") until the admin client exists.
 echo "== waiting for the admin client"
-for _ in $(seq 1 180); do
+for _ in $(seq 1 300); do
   code="$(curl -s -o /dev/null -w '%{http_code}' -d grant_type=client_credentials \
     -d "client_id=$KC_BOOTSTRAP_ADMIN_CLIENT_ID" --data-urlencode "client_secret=$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET" \
     "$kc_url/realms/master/protocol/openid-connect/token" || true)"

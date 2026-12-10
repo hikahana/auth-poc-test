@@ -67,9 +67,11 @@ class AuthController < ApplicationController
   # POST /auth/:screen/backchannel_logout (from Keycloak, server to server)
   # Sent when the user logs out elsewhere or an admin disables them (AUTH-4). Ends every GM2
   # session of that Keycloak session (sid), or of the user when only sub is given.
+  # Each logout token is acted on once and only while fresh (replays get 400).
   def backchannel_logout
     client = OidcClient.for(params[:screen])
     claims = client.verify_logout_token(params.require(:logout_token))
+    LogoutToken.use!(jti: claims['jti'], remember_until: client.logout_token_remember_until(claims))
     scope = AppSession.active.where(screen: client.key)
     scope = if claims['sid'].present?
               scope.where(keycloak_sid: claims['sid'])
@@ -80,7 +82,7 @@ class AuthController < ApplicationController
     logger.info("back-channel logout (#{client.key}) sid=#{claims['sid']} sub=#{claims['sub']}: ended #{ended} session(s)")
     response.headers['Cache-Control'] = 'no-store'
     head :ok
-  rescue OidcClient::InvalidToken, ActionController::ParameterMissing => e
+  rescue OidcClient::InvalidToken, LogoutToken::Replayed, ActionController::ParameterMissing => e
     logger.warn("back-channel logout rejected (#{params[:screen]}): #{e.message}")
     response.headers['Cache-Control'] = 'no-store'
     head :bad_request

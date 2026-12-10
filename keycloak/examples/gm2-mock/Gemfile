@@ -6,7 +6,12 @@ source 'https://rubygems.org'
 
 ruby '3.0.7'
 
-gem 'jwt', '~> 2.8'
+# Standard OIDC library: client (code flow with PKCE, refresh), ID token and JWT/JWK verification.
+gem 'openid_connect', '~> 2.3'
+# Held back from 2.16.0 (published 2026-12-09) until it has been out for a while.
+gem 'faraday', '2.15.1'
+# The json that comes with Ruby 3.0: faraday would otherwise pull json 3.x, which Rails 6.1.3.1 cannot use.
+gem 'json', '2.5.1'
 gem 'puma', '~> 4.1'
 gem 'rails', '~> 6.1.3.1'
 gem 'sqlite3', '~> 1.4'

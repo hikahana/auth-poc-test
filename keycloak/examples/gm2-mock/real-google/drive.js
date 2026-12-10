@@ -2,6 +2,7 @@
 // sign-in page; everything else is done here. Profiles persist so later steps reuse the login.
 const { chromium } = require('playwright');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const APP = 'http://localhost:3100';
 const KC = 'http://localhost:8180';
@@ -71,8 +72,15 @@ const steps = {
     }
     await b.ctx.close();
   },
+  // One browser from login to the end: GM2's session cookie does not outlive the browser.
   async disabled() {
     const b = await open('staff');
+    for (const screen of ['admin', 'user']) {
+      await visit(b, `${APP}/${screen}`);
+      await waitFor(b, async () => b.page.url() === `${APP}/${screen}`, `logged in on /${screen}`);
+    }
+    log('disabling the account (real_google_check.py disable)');
+    execFileSync('python3', ['-I', path.join(__dirname, '..', 'real_google_check.py'), 'disable'], { stdio: 'inherit' });
     await visit(b, APP + '/admin');
     await b.page.waitForTimeout(2000);
     log('admin reload ended on', b.page.url());

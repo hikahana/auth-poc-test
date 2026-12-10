@@ -6,8 +6,7 @@ Group Manager（GM2）が共通認証基盤（Keycloak）につなぐときの�
 リポジトリ直下の `examples/gm2-mock` は Firebase 版の PoC 用で、これとは別物。
 
 - Ruby 3.0.7 / Rails 6.1.3.1 は今の GM2 と同じ。devise・devise_token_auth は外した（パスワードも、GM2 独自のトークンも持たない）
-- OIDC は標準ライブラリと `jwt` だけで書いた（`app/services/oidc_client.rb`）。仕組みを読めるようにするためで、本物の GM2 では
-  OIDC のライブラリに置き換えてよい
+- OIDC は `openid_connect` gem（標準的な OIDC ライブラリ）を使う（`app/services/oidc_client.rb`）。本物の GM2 でもそのまま使える形にしてある
 - DB は SQLite（コンテナの中だけ。起動し直すと消える）
 
 ## 動かし方は 2 通り
@@ -110,6 +109,12 @@ SSO で Google を通らずに入れる。
 - 外部の URL や `//evil.example` を戻り先にしても、アプリの外へは出ない
 - セッションのない API の呼び出しは 401 の JSON になる
 
+**ログアウトの通知（Back-Channel Logout）**（`test/integration/`、Rails のテスト。test.sh から走る）
+- Keycloak の通知（ログアウトトークン）は、署名（RS256 のみ）・`iss`・`aud`・発行時刻（2 分以内）・`jti` を確かめてから受け付ける
+- 同じ通知をもう一度送られても受け付けない（`jti` を DB に記録する。盗まれた通知の使い回し対策）
+- 古い通知、`jti` のない通知、別の鍵や HS256 で署名した通知、別の client あての通知、ID トークンは受け付けない
+- ID トークンも、nonce・`iss`・`aud`・期限・鍵・アルゴリズムが違えば受け付けない
+
 **セッション（AUTH-8）**
 - アクセストークンが切れると次のリクエストで更新され、セッションは続く
 - Keycloak で無効化すると、管理画面は Back-Channel Logout ですぐ終わり、ユーザー画面（通知なし）は次の更新で終わる。
@@ -135,8 +140,7 @@ node real-google/drive.js staff      # 人: .nutfes のアカウントで Google
 python3 real_google_check.py staff
 node real-google/drive.js outsider   # 人: .nutfes 以外のアカウントで Google にログイン
 python3 real_google_check.py outsider
-python3 real_google_check.py disable # 以下は人の操作なし
-node real-google/drive.js disabled
+node real-google/drive.js disabled  # 以下は人の操作なし（ログイン → 無効化 → 締め出しを 1 つのブラウザで）
 python3 real_google_check.py disabled
 python3 real_google_check.py enable
 node real-google/drive.js logout
@@ -169,11 +173,53 @@ python3 real_google_check.py logout
 - 管理画面のログアウトは Keycloak を経由して GM2 に戻り、そのログインの Keycloak のセッションも消えた
 - ユーザー画面を開き直すと、Google を通ってログインし直しになった（Google 自体のログインは残っているので、入力なしで通る）
 
-## 本物の GM2 に移すときに考えること
+## 本物の GM2 に移すときにやること
+
+このモックのログインまわりは、本物の GM2 にそのまま移せる形にしてある。次をやれば動く。
+
+**1. コードを持っていく**
+
+| モックのファイル | 中身 |
+|---|---|
+| `Gemfile` の `openid_connect`・`faraday`・`json` | OIDC ライブラリ（`faraday` と `json` は版を固定している。理由は Gemfile のコメント） |
+| `config/initializers/openid_connect.rb` | Keycloak への通信のタイムアウト（止まっているときに 503 を返すため） |
+| `app/services/oidc_client.rb` | 画面ごとの OIDC client（ログイン URL、コードの交換、更新、トークンの検証、ログアウトの URL） |
+| `app/controllers/auth_controller.rb`、`ApplicationController` の `require_login!` から下 | ログイン・コールバック・ログアウト・Back-Channel Logout、各ページでのセッションの確認と更新 |
+| `app/models/app_session.rb`、`app/models/logout_token.rb` と、その migration | GM2 のセッション（トークンを置く）、使い終わったログアウトトークン |
+| `users` の migration の `oidc_issuer`・`oidc_subject` と一意のインデックス、`User.from_id_token!` | ユーザーのキー。今の GM2 の `users` には、この 2 列を足す |
+| `config/routes.rb` の `auth/:screen/...` | 画面ごとのログインまわりの URL |
+| `config/application.rb` の `config.x.oidc` | 画面と client の対応 |
+| `test/` | トークンの検証のテスト |
+
+持っていかないもの: `debug_controller.rb` と、その URL・ボタン（確認用）、`check.py` などの確認の道具。devise・devise_token_auth は外す。
+
+**2. 環境変数を設定する**
+
+| 名前 | 値 |
+|---|---|
+| `KC_PUBLIC_URL` | 認証基盤の URL（例 `https://auth.example.org`） |
+| `KC_INTERNAL_URL` | 本番は `KC_PUBLIC_URL` と同じ（モックで分けているのは Docker の都合） |
+| `KC_REALM` | `nutfes` |
+| `APP_URL` | GM2 の URL |
+| `GM2_ADMIN_CLIENT_SECRET`、`GM2_USER_CLIENT_SECRET` | Terraform で作った client のシークレット |
+
+**3. 認証基盤に client を登録する**（`keycloak/terraform` の `clients`）
+
+- `gm2-admin`・`gm2-user` を confidential で作る。`redirect_uris` は `APP_URL/auth/<画面>/callback`、`post_logout_redirect_uris` は
+  `APP_URL/auth/<画面>/logged_out`
+- **本番では両方に** `backchannel_logout_url`（`APP_URL/auth/<画面>/backchannel_logout`）を登録する（モックの `gm2-user` に
+  ないのは、通知がなくても 5 分以内に締め出されることを確かめるため）
+
+**4. 決めること**（このモックでは決められないもの）
 
 - 今の GM2 はフロントエンド（Next.js・Nuxt）と API が別のオリジンで、`devise_token_auth` のヘッダで認証している。
-  このモックのように Cookie のセッションにするなら、フロントエンドと API を同じオリジンに置くか、CORS で Cookie を許す（`credentials`）必要がある
+  このモックのように Cookie のセッションにするなら、フロントエンドと API を同じオリジンに置くか、CORS で Cookie を許す（`credentials`）
+- 既存のユーザーとの紐付け（今の `users` の行と Keycloak のアカウントをどう結ぶか。MVP では後回し）
+
+**知っておくこと**
+
 - 同じセッションで同時に 2 つのリクエストが更新しても、Keycloak は refresh token を使い捨てにしていない（既定）ので問題ない。
   使い捨て（Revoke Refresh Token）にするなら、更新を 1 つに絞る処理が要る
 - ログインし直したときに、入力中のフォームの内容は消える（SSO セッションは 1 日）
 - 参加団体を入れる段階では、管理画面に入れるのは実行委員だけ、という判定が要る（Keycloak のロールと GM2 側の確認）
+- アカウントの無効化でセッションを消す処理は、Keycloak の管理画面か管理 API で 1 人ずつ更新したときに動く（一括のインポートでは動かない）

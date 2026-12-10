@@ -7,8 +7,8 @@ GM2's users and sessions. Run each step right after doing it in the browser:
 
   real_google_check.py staff      # after: /admin/groups/12 → log in with a .nutfes account → /user/applications/34
   real_google_check.py outsider   # after: /admin and /user with a non-.nutfes account (private window)
-  real_google_check.py disable     # disables the staff account (this script does it)
-  real_google_check.py disabled    # after: reload /admin; press "expire access token" on /user and reload; try /admin again
+  real_google_check.py disabled    # after: drive.js disabled (logs in, runs "disable", then reloads /admin,
+                                   # expires /user's access token and reloads, tries /admin again)
   real_google_check.py enable      # enables the staff account again
   real_google_check.py logout      # after: log in again, then press logout on /admin
 
@@ -169,7 +169,10 @@ def step_outsider():
 def step_disable():
     u = staff_user()
     g = gm2()
-    save(before_disable=[s["id"] for s in active(g["sessions"])])
+    # The sessions of the browser that is still open: the newest one on each screen.
+    newest = [max(active(g["sessions"], screen=x), key=lambda s: s["created_at"]) for x in ("admin", "user")
+              if active(g["sessions"], screen=x)]
+    save(before_disable=[s["id"] for s in newest], disabled_at=time.strftime("%Y-%m-%d %H:%M:%S %z"))
     status, body, _ = admin.call("PUT", f"/nutfes/users/{u['id']}", body={"enabled": False})
     assert status == 204, f"{status} {body}"
     time.sleep(1)
@@ -191,9 +194,9 @@ def step_disabled():
     usr = [s for s in g["sessions"] if s["screen"] == "user" and s["id"] in load().get("before_disable", [])]
     check("the user screen's session ended at its refresh (refused by Keycloak)",
           usr and all(s["end_reason"] == "refresh_refused" for s in usr), [(s["end_reason"]) for s in usr])
-    check("no new GM2 session was made while disabled",
-          all(s["id"] in load().get("before_disable", []) for s in g["sessions"] if s["ended_at"] is None) and
-          not active(g["sessions"]), active(g["sessions"]))
+    since = load().get("disabled_at", "")
+    made = [s for s in g["sessions"] if s["created_at"] >= since and s["id"] not in load().get("before_disable", [])]
+    check("no GM2 session was made while disabled", since and not made, made)
     refused = [e for e in events(0) if e.get("error") == "user_disabled"]  # the event carries no userId
     for e in refused:
         print(f"      event {e['type']} client={e.get('clientId')} error={e.get('error')}")
