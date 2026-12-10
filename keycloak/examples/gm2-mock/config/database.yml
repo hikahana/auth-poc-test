@@ -1,0 +1,6 @@
+# GM2 uses MySQL; SQLite keeps the mock self-contained. Nothing in the login depends on the engine.
+development:
+  adapter: sqlite3
+  pool: 5
+  timeout: 5000
+  database: db/development.sqlite3

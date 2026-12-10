@@ -1,0 +1,38 @@
+# One realm (spec §4): one person is one Keycloak account, whichever product or screen they open.
+# Google only, accounts created on first login, disabling ends every session. MVP: only
+# ….nutfes@gmail.com (実行委員) gets in (AUTH-2); every product screen is a client of this realm.
+
+locals {
+  # Fill the optional fields so the module gets one object type.
+  clients = {
+    for id, c in var.clients : id => {
+      name                      = c.name
+      description               = c.description
+      type                      = c.type
+      redirect_uris             = c.redirect_uris
+      post_logout_redirect_uris = c.post_logout_redirect_uris
+      web_origins               = c.web_origins
+      backchannel_logout_url    = c.backchannel_logout_url
+    }
+  }
+}
+
+module "nutfes" {
+  source = "./modules/realm"
+
+  name          = var.realm_name
+  display_name  = "NUTFes"
+  email_pattern = var.email_pattern
+
+  google_client_id     = var.google_client_id
+  google_client_secret = var.google_client_secret
+  mock_upstream        = var.mock_upstream
+  keycloak_url         = var.keycloak_url
+
+  clients        = local.clients
+  client_secrets = var.client_secrets
+
+  sso_session_idle_timeout = var.sso_session_idle_timeout
+  sso_session_max_lifespan = var.sso_session_max_lifespan
+  access_token_lifespan    = var.access_token_lifespan
+}

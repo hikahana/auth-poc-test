@@ -3,6 +3,9 @@
 NUTMEG関連プロダクトの共通認証基盤の個人PoC。設計の背景と決定事項は
 [docs/auth-poc-test-handoff.md](docs/auth-poc-test-handoff.md) を参照。
 
+> Keycloak（標準の OIDC IdP）で作り直した MVP は [keycloak/](keycloak/README.md) にある。
+> このページは Firebase 版の PoC の説明。
+
 - 対象: NUTMEGメンバー（実行委員）のみ。GM2の参加団体は従来のパスワードログインのまま
 - 認証: Firebase Authentication（無印。Identity Platformへは絶対にアップグレードしない）。
   ただしGoogleログインはFirebaseを通さずに行い、名簿で通した人だけをFirebaseに入れる（弾いた人はFirebaseに残らない）

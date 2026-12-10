@@ -1,0 +1,60 @@
+# Keycloak (realm "nutfes") + PostgreSQL on one host (MVP: no redundancy).
+# Settings come from .env (copy .env.example). For HTTPS in production, add compose.https.yaml.
+name: nutmeg-auth
+
+services:
+  postgres:
+    image: postgres:17.11
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  keycloak:
+    build: .
+    image: nutmeg-auth-keycloak:26.8.2
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      # The public base URL. The issuer is <KC_HOSTNAME>/realms/nutfes, and every product is
+      # configured with it, so fix it before connecting the first product.
+      KC_HOSTNAME: ${KC_HOSTNAME:-http://localhost:8080}
+      # TLS ends at the reverse proxy in front (compose.https.yaml); Keycloak itself speaks HTTP.
+      KC_HTTP_ENABLED: "true"
+      # Created only on the very first start, in the master realm. Replace them with permanent
+      # administrators afterwards (see README).
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?set KC_BOOTSTRAP_ADMIN_PASSWORD in .env}
+      KC_BOOTSTRAP_ADMIN_CLIENT_ID: ${KC_BOOTSTRAP_ADMIN_CLIENT_ID:-terraform}
+      KC_BOOTSTRAP_ADMIN_CLIENT_SECRET: ${KC_BOOTSTRAP_ADMIN_CLIENT_SECRET:?set KC_BOOTSTRAP_ADMIN_CLIENT_SECRET in .env}
+    ports:
+      # Only this host reaches Keycloak directly (Terraform, the reverse proxy on the host).
+      - ${KC_HTTP_BIND:-127.0.0.1:8080}:8080
+    healthcheck:
+      # The image has no curl; ask the management port with bash's /dev/tcp.
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"UP"' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+volumes:
+  pgdata:

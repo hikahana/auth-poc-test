@@ -1,0 +1,6 @@
+{
+  "name": "gm2-mock-real-google",
+  "private": true,
+  "description": "Drives a visible Chromium through the dev-up.sh stack; a person only types into Google's sign-in page.",
+  "dependencies": { "playwright": "1.56.1" }
+}

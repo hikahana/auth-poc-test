@@ -1,0 +1,3 @@
+<h1 data-page="user">ユーザー画面</h1>
+<p>ようこそ、<%= current_user.name %> さん。<a href="<%= user_application_path(34) %>">申請 34 を開く</a></p>
+<%= render 'shared/session', key: 'user', app_session: current_app_session %>

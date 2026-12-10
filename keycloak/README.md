@@ -1,0 +1,213 @@
+# NUTMEG 共通認証基盤（Keycloak）
+
+「NUTMEG 共通認証基盤 仕様書（MVP）版 0.2」の実装。実行委員が Google アカウントでログインできる OIDC の IdP を、
+Keycloak 26.8.2 + PostgreSQL 17 で提供する。設定は Terraform（`keycloak/keycloak` provider 5.10.0）で管理する。
+
+realm は `nutfes` の 1 つだけ。各プロダクトの画面（管理画面・ユーザー画面）は、この realm の client として登録する。
+1 人の Google アカウントは 1 つの Keycloak アカウント（1 つの `sub`）になり、どの画面から入っても同じ人として扱われる。
+MVP では `….nutfes@gmail.com`（実行委員）だけが入れる。参加団体を入れるときは、実行委員かどうかをロールで分ける（次の段階）。
+
+リポジトリ直下の Go の実装（Firebase 版 PoC）とは独立している。名簿のルール（`….nutfes@gmail.com` だけを通す）は PoC と同じ。
+
+```
+keycloak/
+├── compose.yaml          Keycloak + PostgreSQL（1 台構成）
+├── compose.https.yaml    本番用の追加分: Caddy で HTTPS
+├── caddy/Caddyfile
+├── Dockerfile            Keycloak に extensions/ を組み込んでビルド
+├── extensions/           Keycloak の拡張（Java）
+│   ├── email/            AUTH-2: アドレスの判定（Authenticator）
+│   └── logout/           AUTH-4: 無効化したらセッションを破棄（イベントリスナー）
+├── terraform/            realm nutfes（main.tf）。中身は modules/realm/
+│   └── modules/realm/    realm・Google・認証フロー・クライアント・client scope・セッションの長さ
+├── examples/gm2-mock/    GM2 がつなぐ形（B案）をローカルで確かめる Rails アプリ
+├── scripts/
+│   ├── terraform.sh      Terraform を Docker で実行する（インストール不要）
+│   └── backup.sh         PostgreSQL のバックアップ
+└── test/                 E2E（偽の Google を立てて、ログインを通しで確かめる）
+```
+
+## 要件と実装
+
+| ID | 実装 | E2E で確かめていること |
+|---|---|---|
+| AUTH-1 | ブラウザのフローを「既存のセッション」か「Google へ直接リダイレクト」だけにした（`nutfes-browser`）。パスワードの画面はない | ログインを押すと Keycloak の画面を出さずに Google へ行く。パスワードでのトークン取得は拒否される |
+| AUTH-2 | 独自の Authenticator `nutfes-email-policy` を、初回ログインのフローの先頭と、2 回目以降のログインのフロー（post broker login）に置いた。`email_verified` が true で、アドレスが正規表現に合うときだけ通す | `taro@gmail.com`、`….nutfes@gmail.com.example.com`、未確認のアドレスが 403 とメッセージで拒否され、Keycloak にアカウントが作られない。どの client からでも拒否される |
+| AUTH-3 | 初回ログインのフローは「アドレスの判定 → アカウントを作成」だけ。プロフィールの確認画面は挟まない。姓・名を任意にし、プロフィールの入力を求める必須アクション（`VERIFY_PROFILE`）を切った | 初回ログインで何も聞かれずにアカウントができ、Google と紐付く |
+| AUTH-4 | 独自のイベントリスナー `nutfes-disabled-user-logout`。管理画面でユーザーを無効化した、その更新の中で、管理画面の「サインアウト」と同じ処理をする（それまでのトークンの失効、各セッションの終了と、プロダクトへの Back-Channel Logout、オフラインセッションの削除） | 無効化した瞬間にセッションが 0 になる。Back-Channel Logout が届く。リフレッシュ・userinfo・introspection・新しいログインがすべて拒否される。アカウントは作り直されない |
+| AUTH-5 | クライアントの client scope を `basic`（sub）・`email`（email, email_verified）・`profile`（name）だけにした。`roles` を外し、`full_scope_allowed = false` | ID トークンの `iss`・`aud`・`sub`（Keycloak のユーザー ID）・`email`・`email_verified`・`name`。ID トークンにもアクセストークンにも `realm_access`・`resource_access`・`groups`・`roles` がない |
+| AUTH-6 | `terraform/clients.tf`。Authorization Code + PKCE（S256）だけを有効にし、redirect URI は完全一致で登録する。ワイルドカードは Terraform が拒否する | public クライアントが secret なしで通る。PKCE なし・`code_verifier` なし・secret なし・redirect URI の不一致が拒否される。ワイルドカードの URI は `plan` で拒否される |
+| AUTH-7 | 各クライアントに post logout redirect URI を登録する | `end_session_endpoint` で登録済みの URI に戻り、セッションが消える。登録していない URI は拒否される |
+| AUTH-8 | SSO セッションを操作がなければ 1 日・最長 1 日、アクセストークンを 5 分にした（Terraform の変数 `sso_session_idle_timeout`・`sso_session_max_lifespan`・`access_token_lifespan`） | realm の設定値。アクセストークンが 5 分、refresh token が 1 日で発行され、更新できる |
+| 1 人 1 アカウント | realm は 1 つ。画面ごとの client はすべてこの realm に置く | ある client でログインした同じブラウザは、別の client に Google を通らずに入れる。どちらも同じ `sub` と同じ Keycloak セッション（`sid`）で、そのアドレスのアカウントは 1 つ。無効化するとどの client も更新できなくなる |
+
+`profile` の scope は、`name` のほかに OIDC 標準の `preferred_username`・`given_name`・`family_name` も載せる。
+役職・所属・role ではないので、そのままにしている。
+
+## 仕様書の「未確認」「前提」について分かったこと
+
+- **AUTH-2 の実装方法**: 独自の Authenticator が必要だった。標準の認証フローには、Google から受け取ったメールアドレスを
+  正規表現で判定する部品がない。Identity Provider 側の「必須クレームの検証」は 1 つのクレームしか見られず、
+  `email` と `email_verified` を同時には判定できない。Keycloak 26.8.2 の Google プロバイダは汎用の OIDC プロバイダの処理を
+  そのまま使い、`email_verified` を受け取ったデータに入れているので、Authenticator からはそれを読んでいる
+- **AUTH-2 の正規表現**: 既定は PoC（`internal/whitelist.Eligible`）と同じで、`@gmail.com` の前が `.nutfes` で終わる
+  アドレスをすべて通す（`^[^@\s]+\.nutfes@gmail\.com$`、大文字・小文字は区別しない）。入学年度の 2 桁を必須にするなら、
+  Terraform の `email_pattern` を `^\d{2}\.[^@\s]+\.nutfes@gmail\.com$` にする。2 回目以降のログインでも判定するので、
+  厳しくすると既存のアカウントにも効く
+- **AUTH-4**: Keycloak は、ユーザーを無効化しても新しいログインとトークンの更新を拒否するだけで、セッションは期限まで残る
+  （26.8.2 のソースで確認）。そのため拡張で破棄している
+- **Terraform provider**: Keycloak プロジェクトが管理している（旧 `mrparkers/keycloak`。登録名は `keycloak/keycloak`）。
+  realm・Google・認証フロー・execution の設定・クライアント・client scope・ユーザープロファイル・イベントの設定まで扱えた。
+  E2E では、`apply` の直後の `plan` に差分が出ないことも確かめている
+- **AUTH-3（初回ログインで自動作成）**: この前提のまま実装した
+- **バックアップ（DB を戻せば鍵も戻る）**: 署名鍵は DB（`component_config`）にあり、`pg_dump` に含まれることまでは確かめた。
+  別の環境にリストアして同じ鍵になるかは、まだ試していない
+- **プロダクトがどう無効化を知るか**: Keycloak からは Back-Channel Logout で通知できる。プロダクトが受け口の URL を
+  `backchannel_logout_url` に登録すれば、無効化した瞬間に届く（E2E で確認）。登録しないプロダクトは、トークンの更新の失敗で知る
+
+## 未決事項の扱い（決まったら変えるところ）
+
+| 未決事項 | 今の扱い | 決まったら |
+|---|---|---|
+| ドメイン（issuer） | `.env` の `KC_HOSTNAME`。issuer は `<KC_HOSTNAME>/realms/nutfes` | 最初のプロダクトを接続する前に確定させる。後から変えると全プロダクトの設定が壊れる |
+| Terraform の state | ローカル（`terraform/terraform.tfstate`、git 管理外） | `versions.tf` に backend を書き、`terraform init -migrate-state` |
+| 管理者のアカウント | 初回起動で作られる一時的な管理者（master realm のユーザー `admin` と、Terraform 用のクライアント `terraform`） | 恒久的な管理者を作り、一時的なものを消す（下記） |
+| 最初に接続するプロダクト | `terraform.tfvars.example` に例だけ | `terraform.tfvars` の `clients` に追加する |
+
+## ローカルで動かす
+
+Docker（Compose v2.24 以降）と Python 3 があればよい。Terraform も Docker で動かす。
+
+```bash
+cd keycloak
+cp .env.example .env    # POSTGRES_PASSWORD などを openssl rand -base64 32 で埋める
+docker compose up -d --build --wait
+```
+
+http://localhost:8080/admin/ に `.env` の `KC_BOOTSTRAP_ADMIN_USERNAME` / `KC_BOOTSTRAP_ADMIN_PASSWORD` でログインできる。
+
+Google の OAuth クライアントを用意し（次節）、Terraform を適用する。
+
+```bash
+cp terraform/terraform.tfvars.example terraform/terraform.tfvars   # public_url, google_client_id, clients を書く
+export TF_VAR_keycloak_admin_client_secret=...   # .env の KC_BOOTSTRAP_ADMIN_CLIENT_SECRET
+export TF_VAR_google_client_secret=...
+export TF_VAR_client_secrets='{"group-manager":"...","finansu":"..."}'   # confidential のクライアントごとに 32 文字以上
+scripts/terraform.sh init
+scripts/terraform.sh plan
+scripts/terraform.sh apply
+```
+
+出力の `issuer` をプロダクトに渡し、`google_redirect_uri` を Google に登録する。
+
+## Google Cloud の設定
+
+1. Google Cloud コンソール > API とサービス > 認証情報 で、OAuth クライアント ID（ウェブ アプリケーション）を作る
+2. 「承認済みのリダイレクト URI」に Terraform の出力 `google_redirect_uri`（`<issuer>/broker/google/endpoint`）を登録する
+3. クライアント ID を `terraform.tfvars` の `google_client_id` に、シークレットを `TF_VAR_google_client_secret` に入れる
+4. OAuth 同意画面は「外部」。個人の Gmail で使うため、公開ステータスを「本番」にしないと、テストユーザー以外はログインできない
+
+`hd`（ドメイン）での絞り込みは、個人の gmail.com アカウントには使えない。アドレスの判定は AUTH-2 の拡張が行う。
+
+## 本番（HTTPS）
+
+オンプレのサーバで、Caddy を前に置いて HTTPS で公開する。サーバに既存のリバースプロキシがあれば、それを使って
+`caddy/Caddyfile` と同じこと（`X-Forwarded-*` を付ける、公開するパスを絞る）をすればよい。
+
+```bash
+# .env: KC_HOSTNAME=https://<ドメイン>  AUTH_DOMAIN=<ドメイン>  ADMIN_ALLOWED_CIDRS="<管理者のネットワーク>"
+docker compose -f compose.yaml -f compose.https.yaml up -d --build --wait
+```
+
+- 公開するのは `/realms/*` と `/resources/*` だけ。管理画面と管理 API（`/admin/*`）、管理者がログインする master realm
+  （`/realms/master/*`）は `ADMIN_ALLOWED_CIDRS` からだけ開ける（それ以外には 404）。master realm を公開すると、
+  管理者のパスワードを外から試せてしまうため。同じサーバ上から開く場合、Docker を経由するので送信元は Docker のゲートウェイのアドレス（多くは `172.16.0.0/12` の中）になる
+- 証明書は、既定では Let's Encrypt から取る（ドメインの 80/443 がインターネットから届く必要がある）。届かない場合は、
+  `Caddyfile` の先頭のコメントのとおり証明書を置く
+- Keycloak のポートはサーバ内（`127.0.0.1:8080`）にだけ開く。Terraform はサーバ上からこれを使う（`keycloak_url` の既定値）
+- Keycloak を上げるときは、`Dockerfile` の `KEYCLOAK_VERSION` と `extensions/pom.xml` の `keycloak.version` を揃えて変え、
+  E2E を通してから入れる。拡張は Keycloak の内部 API を使っているため
+
+### 管理者
+
+初回起動で作られる管理者は一時的なもの（管理画面に警告が出る）。運用を始める前に:
+
+1. master realm に恒久的な管理者ユーザーを作り、`admin` ロールを付ける（管理者のアカウントの持ち方は未決なので、
+   決まるまでは master realm のパスワードのユーザーでよい）
+2. Terraform 用に、master realm にサービスアカウントのクライアントを作り、`admin` ロールを付ける。
+   `keycloak_admin_client_id` / `TF_VAR_keycloak_admin_client_secret` をそれに変える
+3. 一時的なユーザー `admin` とクライアント `terraform` を消す
+
+### バックアップ
+
+```bash
+scripts/backup.sh    # backups/keycloak-<日時>.dump。新しい 14 個を残す（KEEP で変更）
+```
+
+cron で毎日実行し、`backups/` を別のマシンに置く（例はスクリプトの先頭）。リストアの手順もスクリプトの先頭にある。
+ダンプには署名鍵も入るので、`backups/` の扱いは秘密鍵と同じにする。Keycloak の起動直後（DB のマイグレーション中）は
+失敗することがあり、そのときは終了コードが 0 以外になり、ファイルは残らない。
+
+## 運用
+
+### 設定の変更
+
+realm・Google・認証フロー・クライアント・client scope は Terraform のコードの PR だけで変える。管理画面から変えると、
+コードとずれる（`plan` に差分が出る）。ユーザー（アカウント）は Terraform で管理せず、管理画面で扱う。
+
+client secret はコードにもファイルにも書かず、`TF_VAR_*` で渡す。プロダクトの client secret は書き込み専用の属性で渡すので
+state に残らない（変えると `apply` で更新される）。Google の client secret は provider の都合で state に入る。
+
+### プロダクトを追加する
+
+`terraform.tfvars` の `clients` に、画面ごとに 1 つ足す（管理画面とユーザー画面は別の client にする）。
+サーバを持つプロダクトは `confidential`（`TF_VAR_client_secrets` にも追加）、ブラウザだけで動くものは `public`（`web_origins` も書く）。
+redirect URI は本番・ステージングなど、使うものをすべて完全な形で書く。
+
+### アカウントを無効化する
+
+管理画面 > `nutfes` realm > ユーザー > 対象のユーザー > 「有効」を切る。その場で全セッションが消え、
+Back-Channel Logout を登録したプロダクトに通知が行く。
+
+**削除はしない。** 削除すると、次に Google でログインしたときにアカウントが作り直される（PoC と同じ理由）。
+`….nutfes@gmail.com` は誰でも作れるので、初回ログインで作られたアカウントに心当たりのない人がいたら無効化する
+（管理画面のユーザー一覧に、作成日時と一緒に出る）。
+
+## プロダクト側でやること（仕様書 §6）
+
+- issuer は全画面で同じ（`<KC_HOSTNAME>/realms/nutfes`）。client は画面ごとに別
+- Discovery（`<issuer>/.well-known/openid-configuration`）からエンドポイントを取る
+- Authorization Code + PKCE（S256）でログインする。`scope` は `openid`（`email`・`profile` を付けてもよい）
+- ID トークンの署名・`iss`・`aud`・`exp` を検証する
+- ローカルのユーザーとは `iss` と `sub` の組で紐付ける。メールアドレスはキーにしない。管理画面とユーザー画面で同じ人は同じ行になる
+- **セッションは Keycloak に従わせる（AUTH-8）**: トークンはサーバ側に持ち、プロダクトのセッションには独自の期限を付けない。
+  アクセストークンが切れたら refresh token で更新し、`invalid_grant` で拒否されたらセッションを終える。Keycloak に届かないだけなら終えない
+- ログインのあとは、ログインを求めたページに戻す。戻り先はアプリの中のパスに限る
+- 形の例は [examples/gm2-mock](examples/gm2-mock/README.md)
+- 役職・権限は HR から受け取る。このトークンには入っていない
+- ログアウトは `end_session_endpoint` に `id_token_hint` と、登録した `post_logout_redirect_uri` を付けて飛ばす
+- 無効化をすぐ知りたいプロダクトは、Back-Channel Logout の受け口を作り、`backchannel_logout_url` に登録する
+  （`logout_token` という JWT が POST される。署名を検証し、`sub` のユーザーのセッションを消す）。
+  無効化した人をプロダクトで削除しない（例: Group Manager の `User` を消すと `user_detail`・`groups`・`memos` も消える）
+
+トークンの有効期限は AUTH-8 のとおり（アクセストークン 5 分、SSO セッションは操作がなければ 1 日、最長 1 日）。
+
+## テスト
+
+```bash
+# 拡張のユニットテスト（イメージのビルドでも毎回実行される）
+docker build --target extensions .
+
+# E2E: 独立したスタック（:18080、新しい DB）を立て、Terraform を適用して、上の表の項目を確かめる
+test/e2e.sh          # 終わってもスタックを残す（http://localhost:18080 で中を見られる）
+test/e2e.sh --down   # 終わったら消す
+```
+
+E2E では、Google の代わりに同じ Keycloak の中に `mock-google` という realm を作り、Terraform の `mock_upstream` で
+`nutfes` の `google` の Identity Provider をそこに向ける（`keycloak_url` が localhost でないと Terraform が拒否する）。
+
+E2E の Google 側の人として、許可されるアドレス・`.nutfes` でないアドレス・紛らわしいアドレス・未確認のアドレスを用意している。
+
+GM2 がつなぐ形（1 人 1 ユーザー、B案のセッション、戻り先）は [examples/gm2-mock](examples/gm2-mock/README.md) で確かめる。
+`examples/gm2-mock/test.sh` が偽の Google で自動で確かめる。同じ振る舞い（1 人 1 アカウント、実行委員以外の拒否、無効化、ログアウト）は
+`dev-up.sh` の環境で本物の Google でも確かめ、すべて合格した（2026-12-09。手順と結果は gm2-mock の README）。

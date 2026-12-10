@@ -1,0 +1,9 @@
+# dev-up.sh only, on top of ../../compose.yaml: Keycloak listens inside the container on the same
+# port as outside, so the issuer URL (http://localhost:8180/...) also works from inside it. The
+# mock Google of test.sh is a realm of the same Keycloak, called by its issuer URL.
+services:
+  keycloak:
+    environment:
+      KC_HTTP_PORT: "${GM2MOCK_KC_PORT:-8180}"
+    ports: !override
+      - 127.0.0.1:${GM2MOCK_KC_PORT:-8180}:${GM2MOCK_KC_PORT:-8180}
