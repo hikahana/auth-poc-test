@@ -91,6 +91,8 @@ class OidcClient
 
   # ID token: signature (RS256, Keycloak's keys), iss, aud, exp, and the nonce of this login.
   def verify_id_token(token, nonce:)
+    raise InvalidToken, 'no ID token in the token response' if token.blank?
+
     claims = decode(token)
     OpenIDConnect::ResponseObject::IdToken.new(claims.symbolize_keys)
                                           .verify!(issuer: issuer, client_id: client_id, nonce: nonce)

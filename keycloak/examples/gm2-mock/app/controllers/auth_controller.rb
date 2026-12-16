@@ -35,9 +35,10 @@ class AuthController < ApplicationController
       return render_error(:bad_request, 'ログインの途中で状態が失われました。もう一度ログインしてください。')
     end
     return render_error(:forbidden, "ログインできませんでした（#{params[:error]}）。") if params[:error].present?
+    return render_error(:bad_request, 'ログインできませんでした。もう一度お試しください。') if params[:code].blank?
 
     tokens = client.exchange_code(code: params[:code], code_verifier: login['verifier'])
-    claims = client.verify_id_token(tokens.fetch('id_token'), nonce: login['nonce'])
+    claims = client.verify_id_token(tokens['id_token'], nonce: login['nonce'])
     user = User.from_id_token!(claims)
     app_session = AppSession.start!(user: user, screen: client.key, tokens: tokens, id_claims: claims)
     remember_app_session(client.key, app_session)
@@ -50,14 +51,17 @@ class AuthController < ApplicationController
   end
 
   # POST /auth/:screen/logout: end GM2's session, then Keycloak's (RP-Initiated Logout, AUTH-7).
+  # Keycloak's logout URL is built first: if Keycloak cannot be reached, GM2's session is kept so
+  # the user can try again, instead of looking logged out while Keycloak's SSO session lives on.
   def logout
     client = OidcClient.for(params[:screen])
     app_session = load_app_session(client.key)
-    forget_app_session(client.key)
     return redirect_to(root_path) unless app_session
 
+    url = client.end_session_url(id_token_hint: app_session.id_token)
+    forget_app_session(client.key)
     app_session.end!('logout')
-    redirect_to client.end_session_url(id_token_hint: app_session.id_token)
+    redirect_to url
   rescue OidcClient::Unavailable
     respond_unavailable
   end
@@ -71,14 +75,18 @@ class AuthController < ApplicationController
   def backchannel_logout
     client = OidcClient.for(params[:screen])
     claims = client.verify_logout_token(params.require(:logout_token))
-    LogoutToken.use!(jti: claims['jti'], remember_until: client.logout_token_remember_until(claims))
-    scope = AppSession.active.where(screen: client.key)
-    scope = if claims['sid'].present?
-              scope.where(keycloak_sid: claims['sid'])
-            else
-              scope.joins(:user).where(users: { oidc_issuer: claims['iss'], oidc_subject: claims['sub'] })
-            end
-    ended = scope.to_a.each { |s| s.end!('backchannel_logout') }.size
+    # One transaction: the jti counts as used only if the sessions were really ended, so a
+    # notice that failed halfway can be sent again.
+    ended = ActiveRecord::Base.transaction do
+      LogoutToken.use!(jti: claims['jti'], remember_until: client.logout_token_remember_until(claims))
+      scope = AppSession.active.where(screen: client.key)
+      scope = if claims['sid'].present?
+                scope.where(keycloak_sid: claims['sid'])
+              else
+                scope.joins(:user).where(users: { oidc_issuer: claims['iss'], oidc_subject: claims['sub'] })
+              end
+      scope.to_a.each { |s| s.end!('backchannel_logout') }.size
+    end
     logger.info("back-channel logout (#{client.key}) sid=#{claims['sid']} sub=#{claims['sub']}: ended #{ended} session(s)")
     response.headers['Cache-Control'] = 'no-store'
     head :ok

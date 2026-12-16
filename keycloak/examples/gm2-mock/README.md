@@ -114,6 +114,13 @@ SSO で Google を通らずに入れる。
 - 同じ通知をもう一度送られても受け付けない（`jti` を DB に記録する。盗まれた通知の使い回し対策）
 - 古い通知、`jti` のない通知、別の鍵や HS256 で署名した通知、別の client あての通知、ID トークンは受け付けない
 - ID トークンも、nonce・`iss`・`aud`・期限・鍵・アルゴリズムが違えば受け付けない
+- 通知を処理する途中で失敗したら、`jti` は使用済みにならない（再送された通知で、残ったセッションを終えられる）
+
+**競合と失敗のとき**（`test/integration/review_fixes_test.rb`）
+- 新しい人が 2 つの画面から同時に初回ログインしても、GM2 のユーザーは 1 人になり、エラーにならない
+- Keycloak につながらないときのログアウトは 503 になり、GM2 のセッションは残る（やり直せば、Keycloak のセッションまで消える）
+- `code` のないコールバックや、ID トークンのないトークンの応答は、500 ではなくログインの失敗になる
+- 同じセッションへの同時のリクエストがトークンの期限に気づいても、更新は 1 回だけ。ロックを待つ間にセッションが終わっていたら拒否する
 
 **セッション（AUTH-8）**
 - アクセストークンが切れると次のリクエストで更新され、セッションは続く
@@ -189,7 +196,7 @@ python3 real_google_check.py logout
 | `users` の migration の `oidc_issuer`・`oidc_subject` と一意のインデックス、`User.from_id_token!` | ユーザーのキー。今の GM2 の `users` には、この 2 列を足す |
 | `config/routes.rb` の `auth/:screen/...` | 画面ごとのログインまわりの URL |
 | `config/application.rb` の `config.x.oidc` | 画面と client の対応 |
-| `test/` | トークンの検証のテスト |
+| `test/` | トークンの検証と、競合・失敗のときのテスト |
 
 持っていかないもの: `debug_controller.rb` と、その URL・ボタン（確認用）、`check.py` などの確認の道具。devise・devise_token_auth は外す。
 
