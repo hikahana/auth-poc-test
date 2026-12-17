@@ -1,0 +1,31 @@
+# Production overlay: HTTPS in front of Keycloak (spec §8), via Caddy.
+#   docker compose -f compose.yaml -f compose.https.yaml up -d
+# Set KC_HOSTNAME=https://$AUTH_DOMAIN in .env. If the server already has a reverse proxy, use
+# that instead and copy what caddy/Caddyfile does (forwarded headers, which paths to expose).
+services:
+  keycloak:
+    environment:
+      # Trust X-Forwarded-* from the proxy. Only safe because Keycloak's port is not
+      # reachable from outside this host (KC_HTTP_BIND defaults to 127.0.0.1).
+      KC_PROXY_HEADERS: xforwarded
+
+  caddy:
+    image: caddy:2.11.7
+    restart: unless-stopped
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    environment:
+      AUTH_DOMAIN: ${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}
+      ADMIN_ALLOWED_CIDRS: ${ADMIN_ALLOWED_CIDRS:-127.0.0.1/32}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

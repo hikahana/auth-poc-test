@@ -1,0 +1,10 @@
+# E2E only (test/e2e.sh): an isolated stack on port 18080, with a route to the host so
+# Keycloak can deliver back-channel logouts to the test's listener.
+services:
+  keycloak:
+    environment:
+      KC_HTTP_PORT: "18080"
+    ports: !override
+      - 127.0.0.1:18080:18080
+    extra_hosts:
+      - host.docker.internal:host-gateway

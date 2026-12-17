@@ -1,0 +1,8 @@
+<h1>GM2 mock</h1>
+<p>管理画面もユーザー画面も、同じ realm（nutfes）の別のクライアントです。MVP では実行委員（<code>….nutfes@gmail.com</code>）だけがログインできます。
+片方にログインしていれば、もう片方は Google を通らずに入れ、GM2 でも同じユーザーになります。</p>
+<p>深いページから入ると、ログインのあとそのページに戻ります:
+  <a href="/admin/groups/12">/admin/groups/12</a>、<a href="/user/applications/34">/user/applications/34</a></p>
+<% @sessions.each do |key, s| %>
+  <%= render 'shared/session', key: key, app_session: s %>
+<% end %>

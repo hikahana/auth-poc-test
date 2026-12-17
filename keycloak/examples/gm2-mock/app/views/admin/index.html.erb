@@ -1,0 +1,3 @@
+<h1 data-page="admin">管理画面</h1>
+<p>ようこそ、<%= current_user.name %> さん。<a href="<%= admin_group_path(12) %>">団体 12 を開く</a></p>
+<%= render 'shared/session', key: 'admin', app_session: current_app_session %>

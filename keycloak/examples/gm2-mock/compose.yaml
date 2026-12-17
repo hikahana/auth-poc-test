@@ -1,0 +1,25 @@
+# GM2 mock, joined to the network of the local Keycloak stack that dev-up.sh starts, so each can
+# reach the other by service name:
+#   GM2 -> Keycloak  http://keycloak:8180        (token, keys)
+#   Keycloak -> GM2  http://gm2-mock:3000         (back-channel logout)
+# Browsers use http://localhost:8180 (Keycloak, also the issuer) and http://localhost:3100 (GM2).
+# The ports and the network come from _env.sh (test.sh runs a second copy on other ports).
+services:
+  gm2-mock:
+    build: .
+    ports:
+      - 127.0.0.1:${GM2MOCK_GM2_PORT:-3100}:3000
+    env_file:
+      # GM2_ADMIN_CLIENT_SECRET, GM2_USER_CLIENT_SECRET (written by dev-up.sh)
+      - ${GM2MOCK_ENV_FILE:-.gm2.env}
+    environment:
+      KC_PUBLIC_URL: http://localhost:${GM2MOCK_KC_PORT:-8180}
+      KC_INTERNAL_URL: http://keycloak:${GM2MOCK_KC_PORT:-8180}
+      APP_URL: http://localhost:${GM2MOCK_GM2_PORT:-3100}
+    networks:
+      - auth
+
+networks:
+  auth:
+    name: ${GM2MOCK_AUTH_PROJECT:-nutmeg-auth-dev}_default
+    external: true

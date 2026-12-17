@@ -1,0 +1,7 @@
+.dev.env
+.gm2.env
+db/*.sqlite3
+log/*
+tmp/*
+real-google/
+.real-google-check.json
