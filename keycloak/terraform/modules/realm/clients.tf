@@ -25,6 +25,9 @@ resource "keycloak_openid_client" "product" {
   client_secret_wo         = each.value.type == "confidential" ? lookup(var.client_secrets, each.key, null) : null
   client_secret_wo_version = each.value.type == "confidential" ? sha256(lookup(var.client_secrets, each.key, "")) : null
 
+  # "Back to <name>" on Keycloak's error pages (themes/nutfes).
+  base_url = each.value.home_url != "" ? each.value.home_url : null
+
   valid_redirect_uris             = each.value.redirect_uris
   valid_post_logout_redirect_uris = each.value.post_logout_redirect_uris
   web_origins                     = each.value.web_origins

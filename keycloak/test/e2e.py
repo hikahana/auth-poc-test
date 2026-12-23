@@ -351,6 +351,10 @@ def run():
               and MSG_REFUSED in (r.page or ""), f"status={r.status} code={r.code} redirect={r.redirect}")
         check("and the page does not say which addresses are allowed",
               not re.search(r"\.nutfes|実行委員|委員会|committee", re.sub(r"<[^>]+>", " ", r.page or ""), re.I))
+        check("and it says it is NUTMEG's sign-in (theme nutfes)", "NUTMEG" in (r.page or "") and 'id="nutfes-about"' in (r.page or ""))
+        check("and leads back to the product's home_url",
+              re.search(r'id="backToApplication"[^>]*href="http://localhost:9999/"|href="http://localhost:9999/"[^>]*id="backToApplication"', r.page or "")
+              is not None)
         check(f"{email} has no Keycloak account", admin.user_by_email(email) is None)
 
     section("AUTH-3 account created on first login, nothing asked")

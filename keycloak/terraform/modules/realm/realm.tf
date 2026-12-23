@@ -8,6 +8,8 @@ resource "keycloak_realm" "this" {
   realm        = var.name
   enabled      = true
   display_name = var.display_name
+  # themes/nutfes: says the page is NUTMEG's and leads back to the product (client home_url).
+  login_theme = "nutfes"
 
   # Accounts come only from Google (AUTH-1, AUTH-3): no sign-up form, no passwords to reset.
   registration_allowed   = false

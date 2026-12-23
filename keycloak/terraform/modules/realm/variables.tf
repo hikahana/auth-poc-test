@@ -51,6 +51,7 @@ variable "clients" {
     post_logout_redirect_uris = list(string)
     web_origins               = list(string)
     backchannel_logout_url    = string
+    home_url                  = string
   }))
   default = {}
 }

@@ -96,10 +96,12 @@ fi
 export TF_VAR_keycloak_url=$kc_url
 export TF_VAR_clients="{
   \"gm2-admin\": {\"name\": \"Group Manager 管理画面 (mock)\", \"type\": \"confidential\",
+    \"home_url\": \"$app_url/\",
     \"redirect_uris\": [\"$app_url/auth/admin/callback\"],
     \"post_logout_redirect_uris\": [\"$app_url/auth/admin/logged_out\"],
     \"backchannel_logout_url\": \"http://gm2-mock:3000/auth/admin/backchannel_logout\"},
   \"gm2-user\": {\"name\": \"Group Manager ユーザー画面 (mock)\", \"type\": \"confidential\",
+    \"home_url\": \"$app_url/\",
     \"redirect_uris\": [\"$app_url/auth/user/callback\"],
     \"post_logout_redirect_uris\": [\"$app_url/auth/user/logged_out\"]}
 }"

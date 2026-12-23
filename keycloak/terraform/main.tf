@@ -13,6 +13,7 @@ locals {
       post_logout_redirect_uris = c.post_logout_redirect_uris
       web_origins               = c.web_origins
       backchannel_logout_url    = c.backchannel_logout_url
+      home_url                  = c.home_url
     }
   }
 }
@@ -21,7 +22,7 @@ module "nutfes" {
   source = "./modules/realm"
 
   name          = var.realm_name
-  display_name  = "NUTFes"
+  display_name  = "NUTMEG 共通認証"
   email_pattern = var.email_pattern
 
   google_client_id     = var.google_client_id

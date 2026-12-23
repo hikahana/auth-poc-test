@@ -15,6 +15,8 @@ ENV KC_DB=postgres \
     KC_HEALTH_ENABLED=true \
     KC_METRICS_ENABLED=true
 COPY --from=extensions /src/target/nutfes-keycloak-extensions.jar /opt/keycloak/providers/
+# NUTMEG's login theme (the error pages people see: refused address, disabled account).
+COPY themes/ /opt/keycloak/themes/
 RUN /opt/keycloak/bin/kc.sh build
 
 FROM quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}
