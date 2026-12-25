@@ -45,7 +45,7 @@ keycloak/
 | 1 人 1 アカウント | realm は 1 つ。画面ごとの client はすべてこの realm に置く | ある client でログインした同じブラウザは、別の client に Google を通らずに入れる。どちらも同じ `sub` と同じ Keycloak セッション（`sid`）で、そのアドレスのアカウントは 1 つ。無効化するとどの client も更新できなくなる |
 
 **エラー画面（テーマ `nutfes`）**: ログインは Google へ直接行くので、Keycloak の画面が見えるのは、拒否されたとき・無効化されているときのエラー画面だけ。
-この画面に「NUTMEG 共通認証」の名前と、NUTMEG が運営する共通のログインであることを出す。クライアントに `home_url` を登録すると、
+この画面に「NUTMEG 共通認証基盤」の名前と、NUTMEG が運営する共通のログインであることを出す。クライアントに `home_url` を登録すると、
 「<クライアント名> に戻る」ボタンが出る（Keycloak の base URL）。どのアドレスなら入れるかは、ここでも出さない（AUTH-2）。
 
 `profile` の scope は、`name` のほかに OIDC 標準の `preferred_username`・`given_name`・`family_name` も載せる。

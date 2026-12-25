@@ -22,7 +22,7 @@ module "nutfes" {
   source = "./modules/realm"
 
   name          = var.realm_name
-  display_name  = "NUTMEG 共通認証"
+  display_name  = "NUTMEG 共通認証基盤"
   email_pattern = var.email_pattern
 
   google_client_id     = var.google_client_id
