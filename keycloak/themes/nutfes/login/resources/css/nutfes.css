@@ -50,3 +50,41 @@
   font-size: 13px;
   line-height: 1.7;
 }
+
+/* Login and sign-up pages of screens open to general users (login.ftl, register.ftl). */
+.nutfes-social { list-style: none; margin: 4px 0 0; padding: 0; }
+.nutfes-social li + li { margin-top: 8px; }
+.nutfes-social-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 16px;
+  border: 1px solid #c7ccd1;
+  border-radius: 4px;
+  background: #fff;
+  color: var(--nutfes-ink) !important;
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none !important;
+}
+.nutfes-social-button:hover { background: #f4f6f5; border-color: #9aa1a8; }
+.nutfes-social-button img { width: 20px; height: 20px; }
+.nutfes-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 24px 0 4px;
+  color: var(--nutfes-muted);
+  font-size: 13px;
+}
+.nutfes-divider::before, .nutfes-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--nutfes-line);
+}
+.nutfes-intro { margin-bottom: 8px; line-height: 1.7; }
+.nutfes-hint { color: var(--nutfes-muted); font-size: 13px; line-height: 1.7; margin-bottom: 12px; }
+#kc-info #kc-registration { margin-bottom: 16px; }
+#kc-info .nutfes-about { margin-top: 4px; }

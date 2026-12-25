@@ -1,5 +1,6 @@
 # E2E only (test/e2e.sh): an isolated stack on port 18080, with a route to the host so
-# Keycloak can deliver back-channel logouts to the test's listener.
+# Keycloak can deliver back-channel logouts to the test's listener, and a mail catcher (Mailpit)
+# for sign-up confirmation, linking and password reset: SMTP mailpit:1025 inside, API on :18025.
 services:
   keycloak:
     environment:
@@ -8,3 +9,12 @@ services:
       - 127.0.0.1:18080:18080
     extra_hosts:
       - host.docker.internal:host-gateway
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    environment:
+      # Takes any username and password over plain SMTP, so the realm's SMTP login is exercised too.
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports:
+      - 127.0.0.1:18025:8025

@@ -14,6 +14,8 @@ public class NutfesEmailAuthenticatorFactory implements AuthenticatorFactory {
 
     public static final String ID = "nutfes-email-policy";
     public static final String CONFIG_EMAIL_PATTERN = "emailPattern";
+    public static final String CONFIG_STAFF_GROUP = "staffGroup";
+    public static final String DEFAULT_STAFF_GROUP = "/実行委員";
 
     private static final NutfesEmailAuthenticator SINGLETON = new NutfesEmailAuthenticator();
 
@@ -31,8 +33,10 @@ public class NutfesEmailAuthenticatorFactory implements AuthenticatorFactory {
 
     @Override
     public String getHelpText() {
-        return "Rejects a brokered login unless the identity provider verified the email and it matches the "
-                + "NUTFes address pattern. Use it in first and post broker login flows.";
+        return "Lets a brokered login through only with an email the identity provider verified. Before the "
+                + "account exists, anyone but staff (the NUTFes address pattern) is refused unless the client is "
+                + "open to general users. In the post broker login flow (every login, the first included), staff "
+                + "join the staff group. Use it in first and post broker login flows.";
     }
 
     @Override
@@ -65,6 +69,14 @@ public class NutfesEmailAuthenticatorFactory implements AuthenticatorFactory {
                         + "Blank means " + NutfesEmailPolicy.DEFAULT_PATTERN)
                 .type(ProviderConfigProperty.STRING_TYPE)
                 .defaultValue(NutfesEmailPolicy.DEFAULT_PATTERN)
+                .add()
+                .property()
+                .name(CONFIG_STAFF_GROUP)
+                .label("Staff group")
+                .helpText("Path of the group staff join on login; it holds the restricted-access roles of the "
+                        + "staff-only clients. Blank means " + DEFAULT_STAFF_GROUP)
+                .type(ProviderConfigProperty.STRING_TYPE)
+                .defaultValue(DEFAULT_STAFF_GROUP)
                 .add()
                 .build();
     }

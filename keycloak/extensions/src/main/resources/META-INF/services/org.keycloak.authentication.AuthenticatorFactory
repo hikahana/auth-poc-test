@@ -1,1 +1,2 @@
 org.nutmeg.auth.keycloak.email.NutfesEmailAuthenticatorFactory
+org.nutmeg.auth.keycloak.email.NutfesStaffGoogleOnly
