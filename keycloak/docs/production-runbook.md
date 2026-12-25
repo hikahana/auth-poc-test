@@ -208,7 +208,7 @@ realm・Google・認証フロー・クライアントは、Terraform のコー�
 ### アカウントを無効化する
 
 管理画面 > `nutfes` > ユーザー > 対象 > 「有効」を切る。**削除はしない**（次のログインで作り直される）。
-卒業生などをまとめて止めるときは `scripts/disable-users.py`（PR #5）を使う（引数なしでは対象を表示するだけ、`--yes` で無効化）。
+卒業生などをまとめて止めるときは `scripts/disable-users.py`を使う（引数なしでは対象を表示するだけ、`--yes` で無効化）。
 
 ```bash
 python3 -I scripts/disable-users.py --year 22          # メールが 22. で始まるアカウント
