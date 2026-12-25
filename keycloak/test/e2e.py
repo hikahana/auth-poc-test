@@ -20,6 +20,7 @@ import json
 import re
 import os
 import secrets
+import subprocess
 import sys
 import threading
 import time
@@ -489,6 +490,7 @@ def run():
     check("only the allowed people have accounts", emails == expected, emails)
 
     master_realm(admin)
+    bulk_disable(admin, secret)
 
     print()
     if FAILURES:
@@ -562,6 +564,46 @@ def master_realm(admin):
     status, body, _ = grant(probe_pw)
     check("and the right password works again", status == 200, f"{status} {body}")
     admin.call("DELETE", f"/master/users/{probe_id}")
+
+
+def bulk_disable(admin, secret):
+    """scripts/disable-users.py: everyone of one entrance year at once, and nobody else."""
+    section("Bulk disable by entrance year (scripts/disable-users.py)")
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "disable-users.py")
+
+    def run_script(*args):
+        r = subprocess.run([sys.executable, "-I", script, *args], capture_output=True, text=True, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    hanako = admin.user_by_email(GOOGLE_USERS["hanako"][0])
+    taro = admin.user_by_email(GOOGLE_USERS["taro"][0])
+    noyear = admin.user_by_email(GOOGLE_USERS["noyear"][0])
+    tokens = login_ok("hanako", secret=secret)
+
+    code, out = run_script("--year", "23")
+    still = admin.user_by_email(GOOGLE_USERS["hanako"][0])
+    check("a dry run lists the 23 entrants only and changes nothing",
+          code == 0 and GOOGLE_USERS["hanako"][0] in out and GOOGLE_USERS["taro"][0] not in out
+          and still["enabled"], out)
+
+    code, out = run_script("--year", "22", "--registered-before", "2000-01-01")
+    check("--registered-before narrows it down (nobody registered before 2000)", code == 0 and "0 to disable" in out, out)
+    tomorrow = (time.strftime("%Y-%m-%d", time.localtime(time.time() + 2 * 86400)))
+    code, out = run_script("--year", "22", "--registered-before", tomorrow)
+    check("both must match (22 entrants registered before the day after tomorrow)",
+          code == 0 and GOOGLE_USERS["taro"][0] in out and GOOGLE_USERS["hanako"][0] not in out, out)
+
+    code, out = run_script("--year", "23", "--yes")
+    after = {k: admin.user_by_email(GOOGLE_USERS[k][0])["enabled"] for k in ("hanako", "taro", "noyear")}
+    check("--yes disables the 23 entrants", code == 0 and after["hanako"] is False, f"{after} {out}")
+    check("and nobody else (22 entrants, addresses without a year)", after["taro"] and after["noyear"], after)
+    status, sessions, _ = admin.call("GET", f"/{REALM}/users/{hanako['id']}/sessions")
+    check("their sessions end at once, as when disabled in the console", status == 200 and sessions == [], sessions)
+    status, body, _ = refresh(CONFIDENTIAL, tokens["refresh_token"], secret)
+    check("and their refresh is refused", status == 400 and body.get("error") == "invalid_grant", f"{status} {body}")
+    code, out = run_script("--year", "23", "--yes")
+    check("running it again finds nothing to do", code == 0 and "0 to disable, 1 already disabled" in out, out)
+    admin.call("PUT", f"/{REALM}/users/{hanako['id']}", body={"enabled": True})
 
 
 def setup_mock():
