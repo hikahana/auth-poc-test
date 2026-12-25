@@ -9,10 +9,42 @@ variable "display_name" {
 
 variable "email_pattern" {
   description = <<-EOT
-    Java regex the whole Google address must match, ignoring case (AUTH-2), checked on the first
-    and every later login. Google must also say the address is verified, whatever the pattern.
+    Java regex of a staff (実行委員) address, matched against the whole address, ignoring case
+    (AUTH-2). Staff get an account from any screen and join staff_group on every Google login;
+    anyone else only from a screen open to general users. Google must also say the address is
+    verified, whatever the pattern.
   EOT
   type        = string
+}
+
+variable "staff_group" {
+  description = "Group holding the restricted-access roles of the staff-only clients. Staff addresses join it on login."
+  type        = string
+}
+
+variable "password_policy" {
+  description = "Passwords of general users who sign up (staff use Google and have none)."
+  type        = string
+}
+
+variable "smtp" {
+  description = "Mail server for sign-up confirmation and password reset. Required once a client is open to general users."
+  type = object({
+    host              = string
+    port              = number
+    from              = string
+    from_display_name = string
+    username          = string
+    starttls          = bool
+    ssl               = bool
+  })
+  default = null
+}
+
+variable "smtp_password" {
+  type      = string
+  sensitive = true
+  default   = null
 }
 
 variable "google_client_id" {
@@ -52,6 +84,7 @@ variable "clients" {
     web_origins               = list(string)
     backchannel_logout_url    = string
     home_url                  = string
+    staff_only                = bool
   }))
   default = {}
 }

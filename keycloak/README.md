@@ -5,7 +5,8 @@ Keycloak 26.8.2 + PostgreSQL 17 で提供する。設定は Terraform（`keycloa
 
 realm は `nutfes` の 1 つだけ。各プロダクトの画面（管理画面・ユーザー画面）は、この realm の client として登録する。
 1 人の Google アカウントは 1 つの Keycloak アカウント（1 つの `sub`）になり、どの画面から入っても同じ人として扱われる。
-MVP では `….nutfes@gmail.com`（実行委員）だけが入れる。参加団体を入れるときは、実行委員かどうかをロールで分ける（次の段階）。
+画面は既定で実行委員（`….nutfes@gmail.com`）だけが入れる。`staff_only = false` にした画面には、一般ユーザー（参加団体など）も
+Google か、メールアドレスとパスワードで入れる（[一般ユーザー](#一般ユーザー参加団体など)）。
 
 リポジトリ直下の Go の実装（Firebase 版 PoC）とは独立している。名簿のルール（`….nutfes@gmail.com` だけを通す）は PoC と同じ。
 
@@ -14,13 +15,14 @@ keycloak/
 ├── compose.yaml          Keycloak + PostgreSQL（1 台構成）
 ├── compose.https.yaml    本番用の追加分: Caddy で HTTPS
 ├── caddy/Caddyfile
-├── Dockerfile            Keycloak に extensions/ を組み込んでビルド
+├── Dockerfile            Keycloak に extensions/ と keycloak-restrict-client-auth を組み込んでビルド
 ├── extensions/           Keycloak の拡張（Java）
-│   ├── email/            AUTH-2: アドレスの判定（Authenticator）
+│   ├── email/            AUTH-2: アドレスの判定（初回ログイン・登録・パスワードの画面）
 │   └── logout/           AUTH-4: 無効化したらセッションを破棄（イベントリスナー）
-├── themes/nutfes/login/  ログインのテーマ（拒否・無効化のときのエラー画面に、NUTMEG の名前とプロダクトへ戻るリンクを出す）
+├── themes/nutfes/login/  ログインのテーマ（エラー画面・ログイン画面・登録画面に、NUTMEG の名前とプロダクトへ戻るリンクを出す）
 ├── terraform/            realm nutfes と master（main.tf）。中身は modules/
-│   ├── modules/realm/    realm・Google・認証フロー・クライアント・client scope・セッションの長さ
+│   ├── modules/realm/    realm・Google・認証フロー・クライアント・client scope・セッションの長さ・
+│   │                     実行委員だけの画面の制限（access.tf）
 │   └── modules/master/   master realm: 管理者・Terraform 用のクライアント・ブルートフォース対策
 ├── examples/gm2-mock/    GM2 がつなぐ形（B案）をローカルで確かめる Rails アプリ
 ├── scripts/
@@ -36,8 +38,8 @@ keycloak/
 
 | ID | 実装 | E2E で確かめていること |
 |---|---|---|
-| AUTH-1 | ブラウザのフローを「既存のセッション」か「Google へ直接リダイレクト」だけにした（`nutfes-browser`）。パスワードの画面はない | ログインを押すと Keycloak の画面を出さずに Google へ行く。パスワードでのトークン取得は拒否される |
-| AUTH-2 | 独自の Authenticator `nutfes-email-policy` を、初回ログインのフローの先頭と、2 回目以降のログインのフロー（post broker login）に置いた。`email_verified` が true で、アドレスが正規表現に合うときだけ通す | `taro@gmail.com`、`….nutfes@gmail.com.example.com`、未確認のアドレスが 403 と「このメールアドレスではログインできません」で拒否され（どのアドレスなら入れるかは画面に出さない）、Keycloak にアカウントが作られない。どの client からでも拒否される |
+| AUTH-1 | 実行委員だけの画面は、ブラウザのフローを「既存のセッション」か「Google へ直接リダイレクト」だけにした（`nutfes-browser`）。パスワードの画面はない。一般ユーザーも入れる画面にはパスワードの欄があるが、実行委員のアドレスはそこから入れず、パスワードの再設定もできない（`nutfes-staff-google-only`） | 実行委員だけの画面は、ログインを押すと Keycloak の画面を出さずに Google へ行く。パスワードでのトークン取得は拒否される。一般の画面で、管理者がパスワードを設定した実行委員も「Google でログイン」へ戻され、再設定のメールは届かない |
+| AUTH-2 | 独自の Authenticator `nutfes-email-policy` を、初回ログインのフローの先頭と、2 回目以降のログインのフロー（post broker login）に置いた。`email_verified` が true であること。実行委員だけの画面では、アドレスが正規表現に合う人にしかアカウントを作らない。アカウントのある人が実行委員だけの画面に入れるかは、keycloak-restrict-client-auth が判定する（下の「一般ユーザー」） | 実行委員だけの画面で、`taro@gmail.com`、`….nutfes@gmail.com.example.com`、未確認のアドレスが 403 と「このメールアドレスではログインできません」で拒否され（どのアドレスなら入れるかは画面に出さない）、Keycloak にアカウントが作られない。一般の画面で入った人も、実行委員だけの画面には SSO でも新しいログインでも入れない |
 | AUTH-3 | 初回ログインのフローは「アドレスの判定 → アカウントを作成」だけ。プロフィールの確認画面は挟まない。姓・名を任意にし、プロフィールの入力を求める必須アクション（`VERIFY_PROFILE`）を切った | 初回ログインで何も聞かれずにアカウントができ、Google と紐付く |
 | AUTH-4 | 独自のイベントリスナー `nutfes-disabled-user-logout`。管理画面でユーザーを無効化した、その更新の中で、管理画面の「サインアウト」と同じ処理をする（それまでのトークンの失効、各セッションの終了と、プロダクトへの Back-Channel Logout、オフラインセッションの削除） | 無効化した瞬間にセッションが 0 になる。Back-Channel Logout が届く。リフレッシュ・userinfo・introspection・新しいログインがすべて拒否される。アカウントは作り直されない |
 | AUTH-5 | クライアントの client scope を `basic`（sub）・`email`（email, email_verified）・`profile`（name）だけにした。`roles` を外し、`full_scope_allowed = false` | ID トークンの `iss`・`aud`・`sub`（Keycloak のユーザー ID）・`email`・`email_verified`・`name`。ID トークンにもアクセストークンにも `realm_access`・`resource_access`・`groups`・`roles` がない |
@@ -46,9 +48,11 @@ keycloak/
 | AUTH-8 | SSO セッションを操作がなければ 1 日・最長 1 日、アクセストークンを 5 分にした（Terraform の変数 `sso_session_idle_timeout`・`sso_session_max_lifespan`・`access_token_lifespan`） | realm の設定値。アクセストークンが 5 分、refresh token が 1 日で発行され、更新できる |
 | 1 人 1 アカウント | realm は 1 つ。画面ごとの client はすべてこの realm に置く | ある client でログインした同じブラウザは、別の client に Google を通らずに入れる。どちらも同じ `sub` と同じ Keycloak セッション（`sid`）で、そのアドレスのアカウントは 1 つ。無効化するとどの client も更新できなくなる |
 
-**エラー画面（テーマ `nutfes`）**: ログインは Google へ直接行くので、Keycloak の画面が見えるのは、拒否されたとき・無効化されているときのエラー画面だけ。
-この画面に「NUTMEG 共通認証基盤」の名前と、NUTMEG が運営する共通のログインであることを出す。クライアントに `home_url` を登録すると、
-「<クライアント名> に戻る」ボタンが出る（Keycloak の base URL）。どのアドレスなら入れるかは、ここでも出さない（AUTH-2）。
+**画面（テーマ `nutfes`）**: 実行委員だけの画面ではログインが Google へ直接行くので、Keycloak の画面が見えるのは、
+拒否されたとき・無効化されているときのエラー画面だけ。この画面に「NUTMEG 共通認証基盤」の名前と、NUTMEG が運営する
+共通のログインであることを出す。クライアントに `home_url` を登録すると、「<クライアント名> に戻る」ボタンが出る（Keycloak の base URL）。
+どのアドレスなら入れるかは、ここでも出さない（AUTH-2）。一般ユーザーも入れる画面では、ログイン画面（`login.ftl`）・登録画面
+（`register.ftl`）・Google をつなぐ前の確認画面（`login-idp-link-confirm.ftl`）も同じテーマにした。
 
 `profile` の scope は、`name` のほかに OIDC 標準の `preferred_username`・`given_name`・`family_name` も載せる。
 役職・所属・role ではないので、そのままにしている。
@@ -73,6 +77,10 @@ keycloak/
   別の環境にリストアして同じ鍵になるかは、まだ試していない
 - **プロダクトがどう無効化を知るか**: Keycloak からは Back-Channel Logout で通知できる。プロダクトが受け口の URL を
   `backchannel_logout_url` に登録すれば、無効化した瞬間に届く（E2E で確認）。登録しないプロダクトは、トークンの更新の失敗で知る
+- **Google でログインするとアカウントができるタイミング**: Keycloak は、Google から戻った直後の初回ログインのフロー
+  （「Create User If Unique」）でアカウントを作る。keycloak-restrict-client-auth が判定するのはログインの最後（必須アクション）で、
+  アカウントができたあと。それだけだと、拒否された人のアカウントが残る。そのため、初回ログインのフローの先頭の
+  `nutfes-email-policy` が、どの画面から来たかを見て、作る前に拒否している。登録フォームも、作る前に同じ判定をする
 
 ## 未決事項の扱い（決まったら変えるところ）
 
@@ -82,7 +90,7 @@ keycloak/
 | Terraform の state | ローカル（`terraform/terraform.tfstate`、git 管理外） | `versions.tf` に backend を書き、`terraform init -migrate-state` |
 | 管理者のアカウント | Terraform の `admins`（master realm のパスワードと TOTP のユーザー）。Google でのログインにするかは未決 | 決まったら master realm に Identity Provider を足す |
 | 最初に接続するプロダクト | `terraform.tfvars.example` に例だけ | `terraform.tfvars` の `clients` に追加する |
-| 一般ユーザー（参加団体など） | 入れない（実行委員だけ） | [#7](https://github.com/hikahana/auth-poc-test/issues/7)。実行委員かどうかをロールで分け、一般ユーザーを入れてよい client を決める |
+| 一般ユーザー（参加団体など） | 画面ごとに `staff_only` で決める（既定は実行委員だけ）。実行委員かどうかはアドレスで決め、Google でログインするたびにグループ「実行委員」に入れる | HR の名簿が来たら、グループ「実行委員」を名簿で決める（アドレスでの自動参加をやめる）。GM2 のユーザー画面を `staff_only = false` にするのは GM2 側の対応と一緒に |
 | 冗長化 | しない。1 台（Keycloak 1 つ + PostgreSQL 1 つ）。止まったら復旧するまでログインできない（ログイン済みの人はプロダクトのセッションが続く間は使える） | [#8](https://github.com/hikahana/auth-poc-test/issues/8)。下の「冗長化するとき」 |
 
 ## ローカルで動かす
@@ -225,7 +233,8 @@ state に残らない（変えると `apply` で更新される）。Google の 
 
 `terraform.tfvars` の `clients` に、画面ごとに 1 つ足す（管理画面とユーザー画面は別の client にする）。
 サーバを持つプロダクトは `confidential`（`TF_VAR_client_secrets` にも追加）、ブラウザだけで動くものは `public`（`web_origins` も書く）。
-redirect URI は本番・ステージングなど、使うものをすべて完全な形で書く。
+redirect URI は本番・ステージングなど、使うものをすべて完全な形で書く。一般ユーザーも入れる画面は `staff_only = false` にする
+（メールを送るので `smtp` が要る）。
 
 ### アカウントを無効化する
 
@@ -238,6 +247,7 @@ Back-Channel Logout を登録したプロダクトに通知が行く。
 
 **まとめて無効化する**（入学年度・登録日）: `scripts/disable-users.py`。引数だけだと対象を表示するだけで、`--yes` で無効化する。
 1 人ずつ管理 API で無効化するので、管理画面で切ったときと同じく、全プロダクトのセッションがその場で消える。
+対象はグループ「実行委員」の人だけで、一般ユーザーは、アドレスが `22.` で始まっていても対象にならない。
 
 ```bash
 export TF_VAR_keycloak_admin_client_secret=...      # nutmeg-terraform のシークレット
@@ -247,6 +257,35 @@ python3 -I scripts/disable-users.py --registered-before 2026-04-01 --yes # こ�
 ```
 
 `--year` と `--registered-before` を両方付けると、両方に当てはまる人だけになる。入学年度の 2 桁がないアドレスは `--year` に当てはまらない。
+
+## 一般ユーザー（参加団体など）
+
+画面（client）ごとに、`terraform.tfvars` の `clients` で `staff_only` を決める。
+
+| | 実行委員だけの画面（`staff_only = true`、既定） | 一般ユーザーも入れる画面（`staff_only = false`） |
+|---|---|---|
+| ログイン | Keycloak の画面を出さずに Google へ | ログイン画面: 「Google でログイン」か、メールアドレスとパスワード。プロダクトが `kc_idp_hint=google` を付ければ Google へ直接 |
+| 入れる人 | グループ「実行委員」の人だけ | だれでも（Google が確認したアドレスか、登録したアドレス） |
+| アカウントができる人 | 実行委員のアドレスの人だけ（ほかの人は作る前に拒否） | だれでも。登録もできる |
+
+- **実行委員**: `….nutfes@gmail.com`（`email_pattern`）の Google アカウント。Google でログインするたびにグループ「実行委員」に入る。
+  実行委員だけの画面は、そのグループが持つ `restricted-access` ロールで守る（[keycloak-restrict-client-auth](https://github.com/sventorben/keycloak-restrict-client-auth)、
+  `terraform/modules/realm/access.tf`）。判定はログインの最後と、トークンを発行するたび（リフレッシュも）に行うので、
+  グループから外すと次のリフレッシュで拒否される。ただし今はアドレスで入るので、次に Google でログインするとまた入る。締め出すには無効化する。
+  実行委員はパスワードでは入れない（一般の画面のパスワードの欄からも、パスワードの再設定からも）
+- **登録**: メールアドレスだけを入れる → 確認のメールが届く → リンクを開くとパスワードを決める画面になり、そのままログインする
+  （Keycloak 26.8.2 は、メールアドレスの確認を有効にすると、パスワードを確認のあとに決める）。実行委員だけの画面からは登録できず、
+  実行委員のアドレスでも登録できない（`nutfes-registration-policy`）。ユーザー名はメールアドレス
+  - 確認しなかった登録は、未確認のアカウントとして残る。本人があとから登録しようとすると「既に存在する」と出るので、
+    「パスワードをお忘れですか？」か Google で入る
+- **登録した人が Google でログインしたとき**: 同じアドレスのアカウントがあると、確認の画面を出し、そのアドレスにメールを送る。
+  リンクを開いてはじめて Google がつながる。自動ではつながない（他人のアドレスで先に登録しておく乗っ取りを防ぐため）
+- **パスワード**: 12 文字以上で、メールアドレスと違うこと（`password_policy`）。10 回間違えると一時的にロックする（1 分から最長 15 分）。
+  忘れたら「パスワードをお忘れですか？」からメールで再設定する
+- **メール**: 登録・Google のつなぎ込み・パスワードの再設定でメールを送るので、`staff_only = false` の画面があるときは
+  `smtp` が要る（ないと `plan` で止まる）。本番は GM2 と同じく Gmail のアプリパスワード（[手順書](docs/production-runbook.md)）
+- **プロダクト側**: 一般ユーザーも、トークンに入るのは `sub`・`email`・`email_verified`・`name` だけ。実行委員かどうかや役割はトークンにないので、
+  プロダクトが自分で決める（GM2 なら既存のユーザーと、確認済みのメールアドレスで紐付ける）
 
 ## プロダクト側でやること（仕様書 §6）
 
@@ -282,6 +321,8 @@ E2E では、Google の代わりに同じ Keycloak の中に `mock-google` と�
 `nutfes` の `google` の Identity Provider をそこに向ける（`keycloak_url` が localhost でないと Terraform が拒否する）。
 
 E2E の Google 側の人として、許可されるアドレス・`.nutfes` でないアドレス・紛らわしいアドレス・未確認のアドレスを用意している。
+クライアントは、実行委員だけの画面 2 つと、一般ユーザーも入れる画面 1 つ（`e2e-general`）。Keycloak が送るメールは
+Mailpit（`test/compose.e2e.yaml`）が受け、E2E はそこから確認のリンクを開く（登録・Google のつなぎ込み・パスワードの再設定）。
 
 GM2 がつなぐ形（1 人 1 ユーザー、B案のセッション、戻り先）は [examples/gm2-mock](examples/gm2-mock/README.md) で確かめる。
 `examples/gm2-mock/test.sh` が偽の Google で自動で確かめる。同じ振る舞い（1 人 1 アカウント、実行委員以外の拒否、無効化、ログアウト）は

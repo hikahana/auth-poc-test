@@ -49,12 +49,54 @@ variable "access_token_lifespan" {
 
 variable "email_pattern" {
   description = <<-EOT
-    Java regex the whole Google address must match, ignoring case (AUTH-2). The default is the
-    Firebase PoC's rule: any address ending in .nutfes@gmail.com. To require the two-digit
-    entry year, use "^\\d{2}\\.[^@\\s]+\\.nutfes@gmail\\.com$".
+    Java regex of a staff (実行委員) address, matched against the whole Google address, ignoring
+    case (AUTH-2). Staff get an account from any screen and join staff_group; anyone else only from
+    a screen with staff_only = false. The default is the Firebase PoC's rule: any address ending in
+    .nutfes@gmail.com. To require the two-digit entry year, use
+    "^\\d{2}\\.[^@\\s]+\\.nutfes@gmail\\.com$".
   EOT
   type        = string
   default     = "^[^@\\s]+\\.nutfes@gmail\\.com$"
+}
+
+variable "staff_group" {
+  description = <<-EOT
+    The group that gets into staff-only screens. Staff addresses (email_pattern) join it on every
+    Google login; until HR fills it, that is the only way in. scripts/disable-users.py works on it.
+  EOT
+  type        = string
+  default     = "実行委員"
+}
+
+variable "password_policy" {
+  description = "For general users who sign up with a password (staff use Google and have none)."
+  type        = string
+  default     = "length(12) and notUsername and notEmail"
+}
+
+variable "smtp" {
+  description = <<-EOT
+    Mail server for sign-up confirmation, linking an existing account and password reset. Required
+    once a client has staff_only = false. The password goes in smtp_password. E.g. Gmail:
+    { host = "smtp.gmail.com", from = "…@gmail.com", username = "…@gmail.com" } with an app password.
+  EOT
+  type = object({
+    host              = string
+    port              = optional(number, 587)
+    from              = string
+    from_display_name = optional(string, "NUTMEG 共通認証基盤")
+    username          = optional(string)
+    starttls          = optional(bool, true)
+    ssl               = optional(bool, false)
+  })
+  default = null
+}
+
+variable "smtp_password" {
+  description = "Password of smtp.username (for Gmail, an app password). Kept in the state, like the Google client secret."
+  type        = string
+  sensitive   = true
+  default     = null
 }
 
 variable "google_client_id" {
@@ -88,7 +130,7 @@ variable "clients" {
   description = <<-EOT
     One OIDC client per product screen (AUTH-6), keyed by client_id. All share the realm, so a
     person logged in on one screen opens the others without logging in again, as the same
-    account. "confidential" for products with a server (needs an entry in client_secrets),
+    account. Screens are for staff only unless staff_only = false. "confidential" for products with a server (needs an entry in client_secrets),
     "public" for browser-only ones. URIs are matched exactly; wildcards are rejected.
   EOT
   type = map(object({
@@ -101,6 +143,9 @@ variable "clients" {
     backchannel_logout_url    = optional(string, "")
     # Where "back to …" on Keycloak's error pages (refused address, disabled account) leads.
     home_url = optional(string, "")
+    # true: only staff_group gets in, straight through Google. false: general users too; the login
+    # page offers Google and an email address with a password, and sign-up (needs smtp).
+    staff_only = optional(bool, true)
   }))
   default = {}
 

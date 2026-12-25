@@ -4,16 +4,19 @@
 A second realm, "mock-google", stands in for Google: Terraform points the "google" identity
 provider of the nutfes realm at it (var.mock_upstream). Each test drives a real browser-style
 login with a fresh cookie jar: product -> Keycloak (nutfes) -> mock Google login form -> back -> product.
+e2e-confidential and e2e-public are for staff only; e2e-general is open to general users, who may
+also sign up with an email address. Mailpit (test/compose.e2e.yaml) catches the mail Keycloak sends.
 
 Standard library only. Run through test/e2e.sh, which starts the stack and applies Terraform:
   python3 -I test/e2e.py setup-mock   # before terraform apply
   python3 -I test/e2e.py run          # after
 Environment: E2E_KC_URL, E2E_ADMIN_CLIENT_ID, E2E_ADMIN_CLIENT_SECRET, E2E_MOCK_CLIENT_SECRET,
-E2E_CONFIDENTIAL_SECRET.
+E2E_CONFIDENTIAL_SECRET, E2E_GENERAL_SECRET, E2E_MAILPIT_URL.
 """
 
 import base64
 import hashlib
+import html
 import http.cookiejar
 import http.server
 import json
@@ -41,6 +44,12 @@ CONFIDENTIAL_REDIRECT = "http://localhost:9999/callback"
 CONFIDENTIAL_LOGGED_OUT = "http://localhost:9999/logged-out"
 PUBLIC = "e2e-public"
 PUBLIC_REDIRECT = "http://localhost:9999/spa-callback"
+# Open to general users (staff_only = false).
+GENERAL = "e2e-general"
+GENERAL_REDIRECT = "http://localhost:9999/general-callback"
+
+STAFF_GROUP = "実行委員"
+MAILPIT = os.environ.get("E2E_MAILPIT_URL", "http://localhost:18025").rstrip("/")
 
 # AUTH-8, in seconds (Terraform's defaults).
 SSO_IDLE = 24 * 60 * 60
@@ -57,10 +66,14 @@ GOOGLE_USERS = {
     "outsider": ("taro@gmail.com", True, "Out", "Sider"),
     "unverified": ("24.jiro.nutfes@gmail.com", False, "Jiro", "Suzuki"),
     "lookalike": ("22.evil.nutfes@gmail.com.example.com", True, "Evil", "Twin"),
+    # A general user who signs up with a password first, then comes through Google (linking).
+    "sanka": ("sanka@example.org", True, "Sanka", "Dantai"),
 }
 
 # A refused address is only told it cannot sign in: nothing hints at which addresses are allowed.
 MSG_REFUSED = "このメールアドレスではログインできません"
+# Staff on the login page of an open screen (password, forgotten password).
+MSG_USE_GOOGLE = "このメールアドレスは「Google でログイン」から入ってください"
 
 
 # --- HTTP plumbing ---------------------------------------------------------------------------
@@ -208,7 +221,8 @@ class LoginResult:
 
 def login(google_user, client_id, redirect_uri, pkce=True, browser=None, extra=None):
     """Runs the whole browser login. Stops at the product's redirect URI or at a page that is
-    neither a redirect nor the mock Google login form (an error, or an unexpected form)."""
+    neither a redirect nor the mock Google login form (an error, or an unexpected form). On the
+    login page of a screen open to general users, it presses "Google でログイン"."""
     browser = browser or Browser()
     result = LoginResult()
     params = {"client_id": client_id, "redirect_uri": redirect_uri, "response_type": "code",
@@ -220,7 +234,7 @@ def login(google_user, client_id, redirect_uri, pkce=True, browser=None, extra=N
     url = f"{OIDC}/auth?" + urllib.parse.urlencode(params)
     resp = browser.request("GET", url)
     result.hops.append(url)
-    submitted = False
+    submitted = clicked = False
     for _ in range(30):
         if resp.status in (301, 302, 303, 307) and resp.location:
             nxt = urllib.parse.urljoin(url, resp.location)
@@ -241,9 +255,72 @@ def login(google_user, client_id, redirect_uri, pkce=True, browser=None, extra=N
             result.hops.append(url)
             resp = browser.request("POST", url, form={"username": google_user, "password": PASSWORD, "credentialId": ""})
             continue
+        google = re.search(r'id="social-google"[^>]*href="([^"]+)"', resp.body) if resp.status == 200 else None
+        if google and not clicked and google_user:
+            clicked = True
+            url = urllib.parse.urljoin(url, html.unescape(google.group(1)))
+            result.hops.append(url)
+            resp = browser.request("GET", url)
+            continue
         result.status, result.page = resp.status, resp.body
         return result
     raise AssertionError("too many redirects")
+
+
+def auth_url(client_id, redirect_uri, challenge, extra=None):
+    params = {"client_id": client_id, "redirect_uri": redirect_uri, "response_type": "code", "scope": "openid",
+              "state": secrets.token_urlsafe(8), "code_challenge": challenge, "code_challenge_method": "S256"}
+    params.update(extra or {})
+    return f"{OIDC}/auth?" + urllib.parse.urlencode(params)
+
+
+def walk(browser, url, form=None, stop=None):
+    """One request (POST if form), then its redirects. Returns (url, response, redirect): redirect
+    is set, and nothing more is fetched, once a redirect goes to stop (the product). url may be a
+    path (Keycloak writes some links without the host)."""
+    url = urllib.parse.urljoin(KC, url)
+    resp = browser.request("GET" if form is None else "POST", url, form=form)
+    for _ in range(20):
+        if resp.status in (301, 302, 303, 307) and resp.location:
+            nxt = urllib.parse.urljoin(url, resp.location)
+            if stop and nxt.startswith(stop):
+                return url, resp, nxt
+            url = nxt
+            resp = browser.request("GET", url)
+            continue
+        return url, resp, None
+    raise AssertionError("too many redirects")
+
+
+def link_in(page, pattern):
+    m = re.search(r'href="([^"]*' + pattern + r'[^"]*)"', page or "")
+    return html.unescape(m.group(1)) if m else None
+
+
+def code_of(redirect):
+    return urllib.parse.parse_qs(urllib.parse.urlparse(redirect or "").query).get("code", [None])[0]
+
+
+# --- Mail (Mailpit) ------------------------------------------------------------------------
+
+def mail_ids(to):
+    status, found, _ = http_json("GET", f"{MAILPIT}/api/v1/search?" + urllib.parse.urlencode({"query": f'to:"{to}"'}))
+    assert status == 200, f"mailpit: {status} {found}"
+    return {m["ID"] for m in found.get("messages", [])}
+
+
+def new_mail_link(to, seen, timeout=20):
+    """The Keycloak link in the first mail to `to` that is not in `seen` (mail_ids before the action)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        fresh = mail_ids(to) - seen
+        if fresh:
+            status, msg, _ = http_json("GET", f"{MAILPIT}/api/v1/message/{sorted(fresh)[0]}")
+            assert status == 200, f"mailpit message: {status}"
+            m = re.search(r'(https?://[^\s"<>]+/login-actions/action-token\?[^\s"<>]+)', msg.get("Text") or "")
+            return html.unescape(m.group(1)) if m else None
+        time.sleep(0.5)
+    return None
 
 
 def exchange(client_id, redirect_uri, code, verifier=None, secret=None):
@@ -344,7 +421,7 @@ def run():
         "username": "22.taro.nutfes@gmail.com", "password": PASSWORD})
     check("password grant is refused", status in (400, 401) and body.get("error") == "unauthorized_client", f"{status} {body}")
 
-    section("AUTH-2 address check (rejected people get no account)")
+    section("AUTH-2 address check on staff-only screens (refused people get no account)")
     for user in ("outsider", "lookalike", "unverified"):
         email = GOOGLE_USERS[user][0]
         r = login(user, CONFIDENTIAL, CONFIDENTIAL_REDIRECT)
@@ -476,7 +553,7 @@ def run():
     s = [x for x in sessions if x["id"] == jwt_claims(t1["id_token"]).get("sid")]
     check("that one session lists both clients", s and set(s[0]["clients"].values()) >= {CONFIDENTIAL, PUBLIC}, sessions)
     r = login("outsider", PUBLIC, PUBLIC_REDIRECT)
-    check("an address outside the pattern is refused on every client", r.code is None and r.status == 403, f"{r.status}")
+    check("an address outside the pattern is refused on every staff-only client", r.code is None and r.status == 403, f"{r.status}")
     admin.call("PUT", f"/{REALM}/users/{hanako['id']}", body={"enabled": False})
     s_conf, _, _ = refresh(CONFIDENTIAL, t1["refresh_token"], secret)
     s_pub, _, _ = refresh(PUBLIC, t2["refresh_token"]) if status2 == 200 else (None, None, None)
@@ -491,6 +568,7 @@ def run():
 
     master_realm(admin)
     bulk_disable(admin, secret)
+    general_users(admin, secret)
 
     print()
     if FAILURES:
@@ -566,15 +644,16 @@ def master_realm(admin):
     admin.call("DELETE", f"/master/users/{probe_id}")
 
 
+def run_script(*args):
+    """scripts/disable-users.py with these arguments: (exit code, output)."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "disable-users.py")
+    r = subprocess.run([sys.executable, "-I", script, *args], capture_output=True, encoding="utf-8", timeout=120)
+    return r.returncode, r.stdout + r.stderr
+
+
 def bulk_disable(admin, secret):
     """scripts/disable-users.py: everyone of one entrance year at once, and nobody else."""
     section("Bulk disable by entrance year (scripts/disable-users.py)")
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "disable-users.py")
-
-    def run_script(*args):
-        r = subprocess.run([sys.executable, "-I", script, *args], capture_output=True, text=True, timeout=120)
-        return r.returncode, r.stdout + r.stderr
-
     hanako = admin.user_by_email(GOOGLE_USERS["hanako"][0])
     taro = admin.user_by_email(GOOGLE_USERS["taro"][0])
     noyear = admin.user_by_email(GOOGLE_USERS["noyear"][0])
@@ -606,6 +685,241 @@ def bulk_disable(admin, secret):
     admin.call("PUT", f"/{REALM}/users/{hanako['id']}", body={"enabled": True})
 
 
+def general_users(admin, secret):
+    """Screens open to general users (staff_only = false), and what stays closed everywhere else."""
+    general_secret = os.environ["E2E_GENERAL_SECRET"]
+    status, group, _ = admin.call("GET", f"/{REALM}/group-by-path/{urllib.parse.quote(STAFF_GROUP)}")
+    assert status == 200, f"group {STAFF_GROUP}: {status} {group}"
+
+    def staff_emails():
+        status, members, _ = admin.call("GET", f"/{REALM}/groups/{group['id']}/members?max=1000")
+        assert status == 200, members
+        return {m.get("email") for m in members}
+
+    def accounts(email):
+        status, users, _ = admin.call("GET", f"/{REALM}/users?" + urllib.parse.urlencode({"email": email, "exact": "true"}))
+        assert status == 200, users
+        return users
+
+    def idp_links(user):
+        status, links, _ = admin.call("GET", f"/{REALM}/users/{user['id']}/federated-identity")
+        return [l["identityProvider"] for l in links] if status == 200 else None
+
+    def login_page():
+        b = Browser()
+        verifier, challenge = pkce_pair()
+        page = b.request("GET", auth_url(GENERAL, GENERAL_REDIRECT, challenge))
+        return b, verifier, page
+
+    def password_login(username, password):
+        """(code, last page): the email address and password on the login page of e2e-general."""
+        b, verifier, page = login_page()
+        action = form_action(page.body, "kc-form-login")
+        if not action:
+            return None, page
+        _, page, redirect = walk(b, action, form={"username": username, "password": password, "credentialId": ""},
+                                 stop=GENERAL_REDIRECT)
+        return code_of(redirect), page
+
+    def ask_reset(address):
+        """The forgotten-password form of e2e-general: (page after sending, mail IDs before)."""
+        b, _, page = login_page()
+        url, page, _ = walk(b, link_in(page.body, "login-actions/reset-credentials"))
+        seen = mail_ids(address)
+        _, page, _ = walk(b, urllib.parse.urljoin(url, form_action(page.body, "kc-reset-password-form")), form={"username": address})
+        return b, page, seen
+
+    section("Screens open to general users: the login page")
+    b, _, page = login_page()
+    body = page.body if page.status == 200 else ""
+    check("shows NUTMEG's login page instead of going straight to Google",
+          form_action(body, "kc-form-login") is not None and "NUTMEG" in body and 'id="nutfes-about"' in body,
+          f"{page.status} {page.location}")
+    check("「Google でログイン」 first, then the email address and the password",
+          0 <= body.find('id="social-google"') < body.find('id="kc-form-login"')
+          and re.search(r'id="social-google".*?でログイン', body, re.S) is not None)
+    check("with sign-up and a forgotten password", link_in(body, "login-actions/registration") is not None
+          and link_in(body, "login-actions/reset-credentials") is not None)
+    icon = re.search(r'<img src="([^"]+/img/social/google\.svg)"', body)
+    logo = b.request("GET", urllib.parse.urljoin(KC, icon.group(1))) if icon else None
+    check("the Google logo loads", logo is not None and logo.status == 200 and "<svg" in logo.body, icon and logo and logo.status)
+    _, challenge = pkce_pair()
+    hint = Browser().request("GET", auth_url(GENERAL, GENERAL_REDIRECT, challenge, {"kc_idp_hint": "google"}))
+    check("a product may still go straight to Google (kc_idp_hint=google)",
+          hint.status in (302, 303) and f"/realms/{REALM}/broker/google/login" in (hint.location or ""), f"{hint.status} {hint.location}")
+
+    section("Screens open to general users: Google")
+    out_email = GOOGLE_USERS["outsider"][0]
+    b = Browser()
+    r = login("outsider", GENERAL, GENERAL_REDIRECT, browser=b)
+    check(f"{out_email} (not a staff address) gets in through Google, asked nothing", r.code is not None,
+          f"status={r.status} error={r.error} page={(r.page or '')[:300]}")
+    status, tokens, _ = exchange(GENERAL, GENERAL_REDIRECT, r.code, r.verifier, general_secret) if r.code else (None, {}, None)
+    outsider = admin.user_by_email(out_email)
+    check("and gets an account: email verified by Google, nothing pending",
+          outsider is not None and outsider.get("emailVerified") is True and not outsider.get("requiredActions"), outsider)
+    check("not in 実行委員", out_email not in staff_emails())
+    idt = jwt_claims(tokens["id_token"]) if status == 200 else {}
+    check("its tokens are like staff's: the email, no roles or groups",
+          idt.get("email") == out_email and not {"realm_access", "resource_access", "groups", "roles"} & set(idt), idt)
+    status, body, _ = refresh(GENERAL, tokens.get("refresh_token", ""), general_secret)
+    check("refresh works on the open screen", status == 200, f"{status} {body}")
+    r = login("unverified", GENERAL, GENERAL_REDIRECT)
+    check("an address Google has not verified is refused here too (403), and gets no account",
+          r.code is None and r.status == 403 and MSG_REFUSED in (r.page or "")
+          and admin.user_by_email(GOOGLE_USERS["unverified"][0]) is None, f"{r.status}")
+
+    section("Staff-only screens keep general users out")
+    r = login(None, CONFIDENTIAL, CONFIDENTIAL_REDIRECT, browser=b)
+    check("signed in on an open screen, the same browser is refused on a staff-only screen (SSO)",
+          r.code is None and MSG_REFUSED in (r.page or ""), f"status={r.status} redirect={r.redirect}")
+    check("and only told this address cannot sign in, with the way back to the product",
+          'id="backToApplication"' in (r.page or "") and not re.search(r"\.nutfes|実行委員|restricted", re.sub(r"<[^>]+>", " ", r.page or ""), re.I))
+    r = login("outsider", PUBLIC, PUBLIC_REDIRECT)
+    check("a new Google login on a staff-only screen is refused too", r.code is None and MSG_REFUSED in (r.page or ""),
+          f"status={r.status} redirect={r.redirect}")
+    check("and makes no second account", len(accounts(out_email)) == 1)
+
+    section("Staff: 実行委員, on both kinds of screens")
+    check("staff who signed in through Google are in 実行委員",
+          {GOOGLE_USERS[k][0] for k in ("taro", "hanako", "noyear")} <= staff_emails(), staff_emails())
+    r = login("hanako", GENERAL, GENERAL_REDIRECT)
+    check("staff get into open screens too, through Google", r.code is not None, f"{r.status}")
+    hanako = admin.user_by_email(GOOGLE_USERS["hanako"][0])
+    tokens = login_ok("hanako", secret=secret)
+    status, _, _ = admin.call("DELETE", f"/{REALM}/users/{hanako['id']}/groups/{group['id']}")
+    status_r, body, _ = refresh(CONFIDENTIAL, tokens["refresh_token"], secret)
+    check("taken out of 実行委員, their next refresh on a staff-only screen is refused",
+          status == 204 and status_r == 400 and isinstance(body, dict) and body.get("error") == "invalid_grant", f"{status} {status_r} {body}")
+    r = login("hanako", CONFIDENTIAL, CONFIDENTIAL_REDIRECT)
+    check("their next Google login puts a staff address back in (membership follows the address for now)",
+          r.code is not None and GOOGLE_USERS["hanako"][0] in staff_emails(), f"{r.status}")
+
+    section("Sign-up with an email address")
+    email, password = GOOGLE_USERS["sanka"][0], "Sanka-" + secrets.token_hex(8)
+    b, verifier, page = login_page()
+    url, page, _ = walk(b, link_in(page.body, "login-actions/registration"))
+    body = page.body
+    check("the sign-up page asks only for the email address",
+          form_action(body, "kc-register-form") is not None and 'name="email"' in body
+          and 'name="password"' not in body and 'name="firstName"' not in body, f"{page.status}")
+    check("and points to Google, in the NUTMEG theme", 'id="nutfes-register-google"' in body and 'id="nutfes-about"' in body)
+    seen = mail_ids(email)
+    url, page, _ = walk(b, urllib.parse.urljoin(url, form_action(body, "kc-register-form") or ""), form={"email": email})
+    user = admin.user_by_email(email)
+    status, creds, _ = admin.call("GET", f"/{REALM}/users/{user['id']}/credentials") if user else (None, None, None)
+    check("sending it makes the account, unverified and without a password yet",
+          user is not None and user.get("emailVerified") is False and status == 200 and creds == []
+          and {"VERIFY_EMAIL", "UPDATE_PASSWORD"} <= set(user.get("requiredActions") or []), f"{user} {creds}")
+    check("and says a confirmation email was sent", "login-verify-email.ftl" in page.body, f"{page.status} {page.body[:300]}")
+    link = new_mail_link(email, seen)
+    check("the email arrives with a link", link is not None)
+    url, page, redirect = walk(b, link or url)
+    action = form_action(page.body, "kc-passwd-update-form")
+    check("the link leads to choosing the password", action is not None, f"{page.status} {redirect} {page.body[:300]}")
+    url, page, redirect = walk(b, urllib.parse.urljoin(url, action or ""), form={"password-new": password, "password-confirm": password},
+                               stop=GENERAL_REDIRECT)
+    code = code_of(redirect)
+    status, tokens, _ = exchange(GENERAL, GENERAL_REDIRECT, code, verifier, general_secret) if code else (None, {}, None)
+    check("then they are signed in to the screen", status == 200, f"{page.status} {redirect} {tokens}")
+    user = admin.user_by_email(email)
+    check("the address is verified, nothing pending, the username is the address, not in 実行委員",
+          user["emailVerified"] is True and not user.get("requiredActions") and user["username"] == email
+          and email not in staff_emails(), user)
+    code, page = password_login(email, password)
+    check("they sign in with the email address and the password", code is not None, f"{page.status}")
+    code, page = password_login(email, "wrong-" + password)
+    check("a wrong password is refused", code is None and form_action(page.body, "kc-form-login") is not None
+          and "無効なユーザー名またはパスワードです" in page.body, f"{page.status}")
+
+    section("Sign-up refused, leaving no account")
+    for client_id, redirect_uri, address, expected, what in (
+            (CONFIDENTIAL, CONFIDENTIAL_REDIRECT, "closed@example.org", "この画面からは登録できません", "from a staff-only screen (prompt=create)"),
+            (GENERAL, GENERAL_REDIRECT, "25.shinnyu.nutfes@gmail.com", "「Google でログイン」から入ってください", "with a staff address")):
+        b = Browser()
+        _, challenge = pkce_pair()
+        url, page, _ = walk(b, auth_url(client_id, redirect_uri, challenge, {"prompt": "create"}))
+        action = form_action(page.body, "kc-register-form")
+        url, page, _ = walk(b, urllib.parse.urljoin(url, action), form={"email": address}) if action else (url, page, None)
+        check(f"{what}: {expected}", action is not None and expected in page.body and admin.user_by_email(address) is None,
+              f"{page.status} {page.body[:300]}")
+
+    section("Google for an account made with a password: linked only after an email")
+    b = Browser()
+    r = login("sanka", GENERAL, GENERAL_REDIRECT, browser=b)
+    page = r.page or ""
+    action = form_action(page, "kc-register-form")
+    check("Google with the same address: Keycloak asks first, and only offers to link",
+          r.code is None and action is not None and 'id="linkAccount"' in page and 'id="updateProfile"' not in page
+          and 'id="nutfes-link-intro"' in page, f"status={r.status} redirect={r.redirect} {page[:300]}")
+    seen = mail_ids(email)
+    url, page, redirect = walk(b, urllib.parse.urljoin(r.hops[-1], action or ""), form={"submitAction": "linkAccount"}, stop=GENERAL_REDIRECT)
+    check("pressing it sends an email and links nothing yet",
+          redirect is None and 'id="instruction1"' in page.body and idp_links(user) == [], f"{page.status} {redirect}")
+    link = new_mail_link(email, seen)
+    url, page, redirect = walk(b, link, stop=GENERAL_REDIRECT) if link else (url, page, None)
+    code = code_of(redirect)
+    status, tokens, _ = exchange(GENERAL, GENERAL_REDIRECT, code, r.verifier, general_secret) if code else (None, {}, None)
+    check("the emailed link links Google and signs them in", status == 200, f"{link} {page.status} {redirect} {page.body[:300]}")
+    check("to the same account, still one", status == 200 and jwt_claims(tokens["id_token"])["sub"] == user["id"]
+          and idp_links(user) == ["google"] and len(accounts(email)) == 1)
+    check("and the next Google login goes straight in", login("sanka", GENERAL, GENERAL_REDIRECT).code is not None)
+
+    section("Forgotten password")
+    new_password = "Sanka-" + secrets.token_hex(8)
+    b, page, seen = ask_reset(email)
+    check("the reset form says an email is on its way", "詳細な手順を記載したメール" in page.body, f"{page.status} {page.body[:300]}")
+    link = new_mail_link(email, seen)
+    url, page, redirect = walk(b, link) if link else (None, page, None)
+    action = form_action(page.body, "kc-passwd-update-form")
+    check("its link leads to a new password", action is not None, f"{link} {page.status} {page.body[:300]}")
+    url, page, redirect = walk(b, urllib.parse.urljoin(url, action or ""), form={"password-new": new_password, "password-confirm": new_password},
+                               stop=GENERAL_REDIRECT)
+    check("then into the screen", code_of(redirect) is not None, f"{page.status} {redirect} {page.body[:300]}")
+    check("the new password works and the old one no longer",
+          password_login(email, new_password)[0] is not None and password_login(email, password)[0] is None)
+
+    section("Staff never sign in with a password (AUTH-1)")
+    for address in (GOOGLE_USERS["taro"][0], "26.nobody.nutfes@gmail.com"):
+        _, page, seen = ask_reset(address)
+        time.sleep(1)
+        check(f"forgotten password for {address}: no email, told to use Google (the same whether or not the account exists)",
+              MSG_USE_GOOGLE in page.body and form_action(page.body, "kc-form-login") is not None and mail_ids(address) == seen,
+              f"{page.status} {page.body[:300]}")
+    staff_password = "Staff-" + secrets.token_hex(8)
+    status, _, _ = admin.call("PUT", f"/{REALM}/users/{hanako['id']}/reset-password",
+                              {"type": "password", "value": staff_password, "temporary": False})
+    code, page = password_login(GOOGLE_USERS["hanako"][0], staff_password)
+    check("even with a password an admin set, staff are sent back to use Google",
+          status == 204 and code is None and MSG_USE_GOOGLE in page.body and form_action(page.body, "kc-form-login") is not None,
+          f"{status} {page.status} {page.body[:300]}")
+    status, creds, _ = admin.call("GET", f"/{REALM}/users/{hanako['id']}/credentials")
+    for cred in creds or []:
+        admin.call("DELETE", f"/{REALM}/users/{hanako['id']}/credentials/{cred['id']}")
+
+    section("Realm settings for general users")
+    status, rep, _ = admin.call("GET", f"/{REALM}")
+    check("sign-up, password reset and email verification are on; the username is the email address",
+          status == 200 and rep.get("registrationAllowed") and rep.get("resetPasswordAllowed") and rep.get("verifyEmail")
+          and rep.get("registrationEmailAsUsername"), rep)
+    check("guessing passwords: 10 misses lock the account for a while (not for good)",
+          rep.get("bruteForceProtected") is True and rep.get("failureFactor") == 10 and rep.get("permanentLockout") is False)
+    check("passwords: at least 12 characters, not the address", "length(12)" in (rep.get("passwordPolicy") or "")
+          and "notEmail" in (rep.get("passwordPolicy") or ""), rep.get("passwordPolicy"))
+
+    section("Bulk disable leaves general users alone")
+    r = login("lookalike", GENERAL, GENERAL_REDIRECT)
+    code, out = run_script("--year", "22")
+    check("a general user whose address starts with 22. is not listed for --year 22, staff are",
+          r.code is not None and code == 0 and GOOGLE_USERS["taro"][0] in out and GOOGLE_USERS["lookalike"][0] not in out, out)
+
+    section("Accounts")
+    status, users, _ = admin.call("GET", f"/{REALM}/users?max=100")
+    emails = sorted(u.get("email") for u in users)
+    expected = sorted(GOOGLE_USERS[u][0] for u in ["taro", "hanako", "noyear", "outsider", "lookalike", "sanka"])
+    check("staff, and general users who came through an open screen; nobody refused", emails == expected, emails)
+
+
 def setup_mock():
     """(Re)creates the mock Google realm with the people in GOOGLE_USERS."""
     admin = Admin()
@@ -626,4 +940,7 @@ def setup_mock():
 
 
 if __name__ == "__main__":
+    # Japanese in the output, also where the locale is not UTF-8 (-I ignores PYTHONIOENCODING).
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     {"setup-mock": setup_mock, "run": run}[sys.argv[1]]()

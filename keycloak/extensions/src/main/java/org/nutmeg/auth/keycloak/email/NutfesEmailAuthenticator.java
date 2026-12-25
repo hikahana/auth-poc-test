@@ -12,19 +12,30 @@ import org.keycloak.authentication.authenticators.broker.util.SerializedBrokered
 import org.keycloak.broker.provider.BrokeredIdentityContext;
 import org.keycloak.events.Details;
 import org.keycloak.models.AuthenticatorConfigModel;
+import org.keycloak.models.GroupModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.representations.IDToken;
 import org.keycloak.sessions.AuthenticationSessionModel;
 
 /**
- * Lets a brokered (Google) login through only for a verified NUTFes address (AUTH-2).
+ * The address check of a brokered (Google) login (AUTH-2).
  *
- * <p>Placed first in the first broker login flow, it runs before "Create User If Unique", so a
- * rejected person never gets a Keycloak account. Placed in the post broker login flow, it checks
- * the same on every later login too. Anything unexpected (no brokered identity, a broken pattern)
- * rejects the login rather than letting it through.
+ * <p>First in the first broker login flow, it runs before "Create User If Unique", so it decides
+ * who gets an account at all: staff (a verified address matching the pattern) from any screen, and
+ * anyone else with a verified address only from a screen open to general users. A person refused
+ * here never gets a Keycloak account.
+ *
+ * <p>In the post broker login flow, on every login through Google including the first, the account
+ * exists. Google must still vouch for the address, and staff join the staff group, which is what
+ * lets them into staff-only screens. Whether an existing account may use a staff-only screen is
+ * not decided here but by keycloak-restrict-client-auth (the group's {@code restricted-access}
+ * roles), on every path including single sign-on and token refresh.
+ *
+ * <p>Anything unexpected (no brokered identity, a broken pattern, a missing group) rejects the
+ * login rather than letting it through.
  */
 public class NutfesEmailAuthenticator implements Authenticator {
 
@@ -35,7 +46,11 @@ public class NutfesEmailAuthenticator implements Authenticator {
     @Override
     public void authenticate(AuthenticationFlowContext context) {
         AuthenticationSessionModel authSession = context.getAuthenticationSession();
-        SerializedBrokeredIdentityContext serialized = brokeredIdentity(authSession);
+        SerializedBrokeredIdentityContext firstLogin = SerializedBrokeredIdentityContext.readFromAuthenticationSession(
+                authSession, AbstractIdpAuthenticator.BROKERED_CONTEXT_NOTE);
+        SerializedBrokeredIdentityContext serialized = firstLogin != null ? firstLogin
+                : SerializedBrokeredIdentityContext.readFromAuthenticationSession(
+                        authSession, PostBrokerLoginConstants.PBL_BROKERED_IDENTITY_CONTEXT);
         if (serialized == null) {
             LOG.errorf("%s must run in a first or post broker login flow; rejecting the login",
                     NutfesEmailAuthenticatorFactory.ID);
@@ -43,9 +58,10 @@ public class NutfesEmailAuthenticator implements Authenticator {
             return;
         }
 
+        AuthenticatorConfigModel config = context.getAuthenticatorConfig();
         NutfesEmailPolicy policy;
         try {
-            policy = new NutfesEmailPolicy(configuredPattern(context.getAuthenticatorConfig()));
+            policy = new NutfesEmailPolicy(configValue(config, NutfesEmailAuthenticatorFactory.CONFIG_EMAIL_PATTERN));
         } catch (PatternSyntaxException e) {
             LOG.errorf(e, "invalid %s in %s config; rejecting the login",
                     NutfesEmailAuthenticatorFactory.CONFIG_EMAIL_PATTERN, NutfesEmailAuthenticatorFactory.ID);
@@ -55,30 +71,46 @@ public class NutfesEmailAuthenticator implements Authenticator {
 
         BrokeredIdentityContext brokered = serialized.deserialize(context.getSession(), authSession);
         String email = brokered.getEmail();
+        // Before the account exists, the screen decides whether a general user may get one. Once it
+        // exists, the screen's own restriction (restrict-client-auth) decides instead.
+        boolean generalUsersWelcome = firstLogin == null || NutfesClients.welcomesGeneralUsers(authSession.getClient());
         NutfesEmailPolicy.Decision decision =
-                policy.evaluate(email, brokered.getContextData().get(IDToken.EMAIL_VERIFIED));
-        if (decision != NutfesEmailPolicy.Decision.ALLOWED) {
+                policy.evaluate(email, brokered.getContextData().get(IDToken.EMAIL_VERIFIED), generalUsersWelcome);
+        if (!decision.allowed()) {
             reject(context, email, decision.reason, decision.messageKey);
+            return;
+        }
+        if (firstLogin == null && decision == NutfesEmailPolicy.Decision.STAFF && !joinStaffGroup(context, config)) {
+            reject(context, email, "staff_group_missing", MISCONFIGURED_MESSAGE_KEY);
             return;
         }
         context.success();
     }
 
-    private static SerializedBrokeredIdentityContext brokeredIdentity(AuthenticationSessionModel authSession) {
-        SerializedBrokeredIdentityContext first = SerializedBrokeredIdentityContext.readFromAuthenticationSession(
-                authSession, AbstractIdpAuthenticator.BROKERED_CONTEXT_NOTE);
-        if (first != null) {
-            return first;
+    private static boolean joinStaffGroup(AuthenticationFlowContext context, AuthenticatorConfigModel config) {
+        UserModel user = context.getUser();
+        String path = configValue(config, NutfesEmailAuthenticatorFactory.CONFIG_STAFF_GROUP);
+        if (path == null || path.isBlank()) {
+            path = NutfesEmailAuthenticatorFactory.DEFAULT_STAFF_GROUP;
         }
-        return SerializedBrokeredIdentityContext.readFromAuthenticationSession(
-                authSession, PostBrokerLoginConstants.PBL_BROKERED_IDENTITY_CONTEXT);
+        GroupModel group = KeycloakModelUtils.findGroupByPath(context.getSession(), context.getRealm(), path);
+        if (user == null || group == null) {
+            LOG.errorf("%s: %s; staff cannot get into staff-only screens. Rejecting the login",
+                    NutfesEmailAuthenticatorFactory.ID, user == null ? "no user in the post broker login flow" : "no group " + path);
+            return false;
+        }
+        if (!user.isMemberOf(group)) {
+            user.joinGroup(group);
+            LOG.infof("%s joined %s (staff address)", user.getUsername(), path);
+        }
+        return true;
     }
 
-    private static String configuredPattern(AuthenticatorConfigModel config) {
+    private static String configValue(AuthenticatorConfigModel config, String key) {
         if (config == null || config.getConfig() == null) {
             return null;
         }
-        return config.getConfig().get(NutfesEmailAuthenticatorFactory.CONFIG_EMAIL_PATTERN);
+        return config.getConfig().get(key);
     }
 
     private static void reject(AuthenticationFlowContext context, String email, String reason, String messageKey) {
