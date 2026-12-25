@@ -70,6 +70,8 @@ echo "== switch Terraform to its permanent client and retire the bootstrap admin
 export TF_VAR_keycloak_admin_client_id=$E2E_TERRAFORM_CLIENT_ID
 export TF_VAR_keycloak_admin_client_secret=$E2E_TERRAFORM_CLIENT_SECRET
 export TF_VAR_keycloak_url=$KC_HOSTNAME
+# A routine apply has no admin passwords: they are only for creating an admin or a reset.
+unset TF_VAR_admin_initial_passwords
 set +e
 scripts/terraform.sh plan -input=false -detailed-exitcode -var-file=../test/e2e.tfvars >"$plan_out" 2>&1
 plan_status=$?
@@ -79,7 +81,7 @@ if [ "$plan_status" -ne 0 ]; then
   echo "FAIL: plan with the permanent client is not empty (exit $plan_status)"
   exit 1
 fi
-echo "  PASS  the permanent client plans with no changes"
+echo "  PASS  the permanent client plans with no changes (and without the admin passwords)"
 python3 -I scripts/retire-bootstrap-admin.py | sed 's/^/  /'
 python3 -I scripts/retire-bootstrap-admin.py --yes | sed 's/^/  /'
 code="$(curl -s -o /dev/null -w '%{http_code}' -d grant_type=client_credentials \
@@ -87,6 +89,9 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -d grant_type=client_credentials 
   "$KC_HOSTNAME/realms/master/protocol/openid-connect/token")"
 if [ "$code" = 200 ]; then echo "FAIL: the bootstrap client still logs in"; exit 1; fi
 echo "  PASS  the bootstrap client is gone (HTTP $code)"
+# Nor does a different one: an existing admin's password is theirs.
+TF_VAR_admin_initial_passwords="{\"$E2E_ADMIN_USERNAME\":\"other-$(openssl rand -hex 16)\"}"
+export TF_VAR_admin_initial_passwords
 set +e
 scripts/terraform.sh plan -input=false -detailed-exitcode -var-file=../test/e2e.tfvars >"$plan_out" 2>&1
 plan_status=$?
@@ -96,7 +101,7 @@ if [ "$plan_status" -ne 0 ]; then
   echo "FAIL: plan after retiring the bootstrap admin is not empty (exit $plan_status)"
   exit 1
 fi
-echo "  PASS  and Terraform still plans with no changes"
+echo "  PASS  and Terraform still plans with no changes (even given another admin password)"
 export E2E_ADMIN_CLIENT_ID=$E2E_TERRAFORM_CLIENT_ID
 export E2E_ADMIN_CLIENT_SECRET=$E2E_TERRAFORM_CLIENT_SECRET
 

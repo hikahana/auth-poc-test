@@ -124,7 +124,8 @@ resource "keycloak_openid_client_service_account_realm_role" "terraform_admin" {
 
 # --- Administrators -------------------------------------------------------------------------
 # Adding or removing someone is a PR to var.admins. Each starts with a one-time password and must
-# change it and set up an authenticator app (TOTP) at the first login.
+# change it and set up an authenticator app (TOTP) at the first login. The password is given only
+# in the apply that creates the admin; a forgotten one is reset by another admin in the console.
 
 resource "keycloak_user" "admin" {
   for_each = var.admins
@@ -139,20 +140,20 @@ resource "keycloak_user" "admin" {
 
   required_actions = ["CONFIGURE_TOTP"]
 
-  initial_password {
-    value_wo         = lookup(var.admin_initial_passwords, each.key, null)
-    value_wo_version = sha256(lookup(var.admin_initial_passwords, each.key, ""))
-    temporary        = true
+  dynamic "initial_password" {
+    for_each = contains(nonsensitive(keys(var.admin_initial_passwords)), each.key) ? [1] : []
+    content {
+      value_wo = var.admin_initial_passwords[each.key]
+      # Fixed, not a hash of the password: nothing about the password reaches the state.
+      value_wo_version = "1"
+      temporary        = true
+    }
   }
 
   lifecycle {
-    # Keycloak clears the required actions once they are done; that is not drift.
-    ignore_changes = [required_actions]
-
-    precondition {
-      condition     = contains(nonsensitive(keys(var.admin_initial_passwords)), each.key)
-      error_message = "Admin ${each.key} needs admin_initial_passwords[\"${each.key}\"]."
-    }
+    # Keycloak clears the required actions once they are done, and the password is the admin's
+    # own from the first login on: neither is drift. So later applies need no password.
+    ignore_changes = [required_actions, initial_password]
   }
 }
 

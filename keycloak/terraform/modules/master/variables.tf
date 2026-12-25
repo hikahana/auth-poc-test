@@ -20,7 +20,7 @@ variable "admins" {
 }
 
 variable "admin_initial_passwords" {
-  description = "One-time password per admin username, changed at the first login."
+  description = "One-time password per admin username: only needed when the admin is created."
   type        = map(string)
   sensitive   = true
 }

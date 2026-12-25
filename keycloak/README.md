@@ -166,7 +166,10 @@ docker compose -f compose.yaml -f compose.https.yaml up -d --build --wait
    恒久的な管理者がいないとき、または一時的なクライアントで実行したときは、何も消さずに止まる。
 
 管理者は、初回ログインでパスワードを変え、認証アプリ（TOTP）を登録する。管理者の追加と削除は `admins` を変える PR で行う。
-初回パスワードは `TF_VAR_admin_initial_passwords` の値を変えると設定し直される（パスワードを忘れた人向け）。
+`TF_VAR_admin_initial_passwords` が要るのは、管理者を追加する `apply` だけ（そのとき追加する人の分だけ）。ふだんの `apply` では渡さない。
+渡しても、すでにいる管理者のパスワードは変わらない。パスワードは state に入らない。
+パスワードを忘れた人や TOTP の端末をなくした人は、ほかの管理者が管理画面（Users → Credentials）で一時パスワードを設定するか、
+OTP を削除する。
 master realm の設定も Terraform で決める。
 
 | 設定 | 値 |

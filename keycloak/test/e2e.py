@@ -534,18 +534,34 @@ def master_realm(admin):
           status == 200 and status2 == 200 and not [u for u in users if temp(u)] and not [c for c in clients if temp(c)],
           f"{[u['username'] for u in users]} {[c['clientId'] for c in clients if temp(c)]}")
 
-    # Guessing the password: admin-cli is the console's own client and allows the password grant.
+    # Guessing a password. A throwaway user without required actions, so the right password works
+    # before (e2e-admin's pending actions would make every password grant fail anyway). admin-cli
+    # is the console's own client and allows the password grant.
+    probe, probe_pw = "e2e-lockout-probe", "probe-" + secrets.token_hex(12)
+    status, _, headers = admin.call("POST", "/master/users", {
+        "username": probe, "enabled": True, "email": "probe@example.org", "emailVerified": True,
+        "firstName": "Probe", "lastName": "User",
+        "credentials": [{"type": "password", "value": probe_pw, "temporary": False}]})
+    probe_id = (headers.get("Location") or "").rsplit("/", 1)[-1] if status == 201 else None
+
+    def grant(password):
+        return http_json("POST", f"{KC}/realms/master/protocol/openid-connect/token", form={
+            "grant_type": "password", "client_id": "admin-cli", "username": probe, "password": password})
+
+    status, body, _ = grant(probe_pw)
+    check("a master user logs in with the right password", status == 200, f"{status} {body}")
     for _ in range(5):
-        http_json("POST", f"{KC}/realms/master/protocol/openid-connect/token", form={
-            "grant_type": "password", "client_id": "admin-cli", "username": username, "password": "wrong-guess"})
-    status, bf, _ = admin.call("GET", f"/master/attack-detection/brute-force/users/{person['id']}")
-    check("5 wrong passwords lock the administrator out", status == 200 and bf.get("disabled") is True, bf)
-    status, body, _ = http_json("POST", f"{KC}/realms/master/protocol/openid-connect/token", form={
-        "grant_type": "password", "client_id": "admin-cli", "username": username,
-        "password": os.environ["E2E_ADMIN_PASSWORD"]})
-    check("even with the right password while locked", status != 200, f"{status} {body}")
-    status, _, _ = admin.call("DELETE", f"/master/attack-detection/brute-force/users/{person['id']}")
+        grant("wrong-guess-" + secrets.token_hex(4))
+    status, bf, _ = admin.call("GET", f"/master/attack-detection/brute-force/users/{probe_id}")
+    check("5 wrong passwords lock the user out", status == 200 and bf.get("disabled") is True, bf)
+    status, body, _ = grant(probe_pw)
+    check("even the right password is refused while locked",
+          status == 400 and isinstance(body, dict) and body.get("error") == "invalid_grant", f"{status} {body}")
+    status, _, _ = admin.call("DELETE", f"/master/attack-detection/brute-force/users/{probe_id}")
     check("another administrator can lift the lockout", status == 204, f"{status}")
+    status, body, _ = grant(probe_pw)
+    check("and the right password works again", status == 200, f"{status} {body}")
+    admin.call("DELETE", f"/master/users/{probe_id}")
 
 
 def setup_mock():

@@ -164,7 +164,10 @@ variable "terraform_client_secret" {
 }
 
 variable "admins" {
-  description = "Permanent administrators of Keycloak, keyed by username. Each logs in to the admin console with a password and TOTP."
+  description = <<-EOT
+    Permanent administrators of Keycloak, keyed by username. Each logs in to the admin console with
+    a password and TOTP.
+  EOT
   type = map(object({
     email      = string
     first_name = string
@@ -179,7 +182,10 @@ variable "admins" {
 }
 
 variable "admin_initial_passwords" {
-  description = "One-time password per admin (TF_VAR_admin_initial_passwords). Changed at the first login; changing it here sets a new one."
+  description = <<-EOT
+    One-time password per admin (TF_VAR_admin_initial_passwords), changed at the first login. Only
+    needed in the apply that creates the admin; otherwise leave it out (it changes nothing then).
+  EOT
   type        = map(string)
   sensitive   = true
   default     = {}
