@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034  # sourced: the variables are used by the scripts that source it
 # Sourced by dev-up.sh, dev-down.sh and test.sh. The defaults are the local stack people use
 # (real Google, ports 8180/3100). test.sh overrides them to run a second, throwaway stack with
 # the mock Google next to it, so a test never touches the local stack.

@@ -488,11 +488,80 @@ def run():
     expected = sorted(GOOGLE_USERS[u][0] for u in ["taro", "hanako", "noyear"])
     check("only the allowed people have accounts", emails == expected, emails)
 
+    master_realm(admin)
+
     print()
     if FAILURES:
         print(f"{len(FAILURES)} check(s) failed")
         sys.exit(1)
     print("all checks passed")
+
+
+def master_realm(admin):
+    """Module master: Terraform's own client and the permanent administrators replace the bootstrap ones."""
+    section("Master realm (administrators)")
+    status, realm, _ = admin.call("GET", "/master")
+    check("brute-force detection is on: 5 misses, temporary lockout",
+          status == 200 and realm.get("bruteForceProtected") is True and realm.get("failureFactor") == 5
+          and realm.get("permanentLockout") is False, f"{status}")
+    check("the admin console session is short (30 minutes idle, 10 hours at most)",
+          realm.get("ssoSessionIdleTimeout") == 30 * 60 and realm.get("ssoSessionMaxLifespan") == 10 * 60 * 60,
+          f"{realm.get('ssoSessionIdleTimeout')} {realm.get('ssoSessionMaxLifespan')}")
+    check("sign-up and password reset are off", realm.get("registrationAllowed") is False
+          and realm.get("resetPasswordAllowed") is False)
+    status, events, _ = admin.call("GET", "/master/events/config")
+    check("login and admin events are recorded", status == 200 and events.get("eventsEnabled") is True
+          and events.get("adminEventsEnabled") is True, events)
+
+    username = os.environ["E2E_ADMIN_USERNAME"]
+    status, found, _ = admin.call("GET", "/master/users?" + urllib.parse.urlencode(
+        {"username": username, "exact": "true", "briefRepresentation": "false"}))
+    person = found[0] if status == 200 and found else None
+    check("the permanent administrator exists and is enabled", person is not None and person["enabled"], found)
+    if person is None:
+        return
+    status, roles, _ = admin.call("GET", f"/master/users/{person['id']}/role-mappings/realm")
+    check("and has the admin role", status == 200 and "admin" in [r["name"] for r in roles], roles)
+    check("and must change the one-time password and set up TOTP at the first login",
+          {"UPDATE_PASSWORD", "CONFIGURE_TOTP"} <= set(person.get("requiredActions") or []),
+          person.get("requiredActions"))
+
+    status, users, _ = admin.call("GET", "/master/users?" + urllib.parse.urlencode(
+        {"q": "is_temporary_admin:true", "briefRepresentation": "false"}))
+    status2, clients, _ = admin.call("GET", "/master/clients?first=0&max=1000")
+    temp = lambda o: "true" in (o.get("attributes") or {}).get("is_temporary_admin", [])
+    check("no temporary (bootstrap) administrator or client is left",
+          status == 200 and status2 == 200 and not [u for u in users if temp(u)] and not [c for c in clients if temp(c)],
+          f"{[u['username'] for u in users]} {[c['clientId'] for c in clients if temp(c)]}")
+
+    # Guessing a password. A throwaway user without required actions, so the right password works
+    # before (e2e-admin's pending actions would make every password grant fail anyway). admin-cli
+    # is the console's own client and allows the password grant.
+    probe, probe_pw = "e2e-lockout-probe", "probe-" + secrets.token_hex(12)
+    status, _, headers = admin.call("POST", "/master/users", {
+        "username": probe, "enabled": True, "email": "probe@example.org", "emailVerified": True,
+        "firstName": "Probe", "lastName": "User",
+        "credentials": [{"type": "password", "value": probe_pw, "temporary": False}]})
+    probe_id = (headers.get("Location") or "").rsplit("/", 1)[-1] if status == 201 else None
+
+    def grant(password):
+        return http_json("POST", f"{KC}/realms/master/protocol/openid-connect/token", form={
+            "grant_type": "password", "client_id": "admin-cli", "username": probe, "password": password})
+
+    status, body, _ = grant(probe_pw)
+    check("a master user logs in with the right password", status == 200, f"{status} {body}")
+    for _ in range(5):
+        grant("wrong-guess-" + secrets.token_hex(4))
+    status, bf, _ = admin.call("GET", f"/master/attack-detection/brute-force/users/{probe_id}")
+    check("5 wrong passwords lock the user out", status == 200 and bf.get("disabled") is True, bf)
+    status, body, _ = grant(probe_pw)
+    check("even the right password is refused while locked",
+          status == 400 and isinstance(body, dict) and body.get("error") == "invalid_grant", f"{status} {body}")
+    status, _, _ = admin.call("DELETE", f"/master/attack-detection/brute-force/users/{probe_id}")
+    check("another administrator can lift the lockout", status == 204, f"{status}")
+    status, body, _ = grant(probe_pw)
+    check("and the right password works again", status == 200, f"{status} {body}")
+    admin.call("DELETE", f"/master/users/{probe_id}")
 
 
 def setup_mock():

@@ -1,0 +1,86 @@
+# Checks that a change does not break what is already there. No deploy (CD) yet: there is no
+# server to deploy to.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (${{ matrix.module }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [".", "examples/finansu-mock"]
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+      - run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "run gofmt"; exit 1; }
+      - run: go vet ./...
+      - run: go test ./...
+
+  lint:
+    name: Lint (shell, Terraform, Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.10.0 -S warning $(git ls-files '*.sh')
+      - name: terraform fmt
+        working-directory: keycloak
+        run: scripts/terraform.sh fmt -check -recursive -diff
+      - name: terraform validate
+        working-directory: keycloak
+        run: |
+          scripts/terraform.sh init -input=false -backend=false >/dev/null
+          scripts/terraform.sh validate
+      - name: python compiles
+        run: python3 -m py_compile $(git ls-files '*.py')
+
+  keycloak-e2e:
+    name: Keycloak E2E (AUTH-1..8, master realm)
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Builds the image (extension unit tests run in the Maven stage), applies Terraform with a
+      # mock Google and runs test/e2e.py.
+      - run: keycloak/test/e2e.sh --down
+      - name: Keycloak logs
+        if: failure()
+        run: docker logs nutmeg-auth-e2e-keycloak-1 2>&1 | tail -300 || true
+
+  gm2-mock:
+    name: GM2 mock against Keycloak
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: keycloak/examples/gm2-mock/test.sh
+      - name: logs
+        if: failure()
+        run: |
+          for c in $(docker ps -a --format '{{.Names}}' | grep -E 'gm2test|gm2-mock-test'); do
+            echo "::group::$c"; docker logs "$c" 2>&1 | tail -200; echo "::endgroup::"
+          done

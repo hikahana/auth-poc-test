@@ -18,3 +18,12 @@ clients = {
     web_origins               = ["http://localhost:9999"]
   }
 }
+
+# A permanent administrator (module master). The one-time password comes from test/e2e.sh.
+admins = {
+  "e2e-admin" = {
+    email      = "e2e-admin@example.org"
+    first_name = "E2E"
+    last_name  = "Admin"
+  }
+}

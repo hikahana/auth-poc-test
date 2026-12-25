@@ -1,6 +1,7 @@
 # Copy to terraform.tfvars (git-ignored). Secrets are NOT written here: pass them as
 #   TF_VAR_keycloak_admin_client_secret, TF_VAR_google_client_secret,
-#   TF_VAR_client_secrets='{"gm2-admin":"...","gm2-user":"...","finansu":"..."}'
+#   TF_VAR_client_secrets='{"gm2-admin":"...","gm2-user":"...","finansu":"..."}',
+#   TF_VAR_terraform_client_secret, TF_VAR_admin_initial_passwords='{"yamada":"..."}'
 
 keycloak_url = "http://localhost:8080"
 public_url   = "https://auth.example.org" # = KC_HOSTNAME
@@ -36,5 +37,14 @@ clients = {
     type                      = "confidential" # Go server
     redirect_uris             = ["https://finansu.example.org/auth/oidc/callback"]
     post_logout_redirect_uris = ["https://finansu.example.org/"]
+  }
+}
+
+# Keycloak's administrators (master realm). Each logs in with a password and TOTP (README).
+admins = {
+  "yamada" = {
+    email      = "admin@example.org"
+    first_name = "Taro"
+    last_name  = "Yamada"
   }
 }
