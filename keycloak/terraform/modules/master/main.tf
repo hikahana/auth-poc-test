@@ -23,6 +23,12 @@ resource "keycloak_realm" "master" {
 
   password_policy = "length(12) and notUsername and notEmail and passwordHistory(3)"
 
+  # The login, TOTP setup and console in Japanese for the administrators.
+  internationalization {
+    supported_locales = ["ja", "en"]
+    default_locale    = "ja"
+  }
+
   security_defenses {
     # Guessing an administrator's password: 5 misses lock the account, for 1 minute at first,
     # growing to 15 minutes. Temporary, so an attacker cannot lock every administrator out for good.
