@@ -99,6 +99,8 @@ variable "clients" {
     post_logout_redirect_uris = optional(list(string), [])
     web_origins               = optional(list(string), [])
     backchannel_logout_url    = optional(string, "")
+    # Where "back to …" on Keycloak's error pages (refused address, disabled account) leads.
+    home_url = optional(string, "")
   }))
   default = {}
 
@@ -117,6 +119,10 @@ variable "clients" {
       ])
     ])
     error_message = "Redirect URIs, post-logout redirect URIs and web origins must not contain wildcards."
+  }
+  validation {
+    condition     = alltrue([for c in values(var.clients) : c.home_url == "" || can(regex("^https?://[^*\\s]+$", c.home_url))])
+    error_message = "home_url must be an http(s) URL without wildcards."
   }
 }
 

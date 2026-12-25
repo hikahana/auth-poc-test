@@ -8,6 +8,7 @@ clients = {
     redirect_uris             = ["http://localhost:9999/callback"]
     post_logout_redirect_uris = ["http://localhost:9999/logged-out"]
     backchannel_logout_url    = "http://host.docker.internal:9999/backchannel-logout"
+    home_url                  = "http://localhost:9999/"
   }
   "e2e-public" = {
     name                      = "E2E public"

@@ -1,0 +1,52 @@
+/* NUTMEG 共通認証: a plain light page with the NUTMEG name on top. */
+:root {
+  --nutfes-ink: #2b2f36;
+  --nutfes-muted: #6b7280;
+  --nutfes-green: #34a854;
+  --nutfes-line: #e3e6ea;
+}
+#keycloak-bg, .login-pf body {
+  background: #f4f6f5 !important;
+  background-image: none !important;
+  color: var(--nutfes-ink);
+  font-family: "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
+}
+#kc-header { padding-block: 40px 20px; }
+#kc-header-wrapper {
+  color: var(--nutfes-ink) !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  font-size: 22px !important;
+  font-weight: 500;
+  white-space: normal;
+}
+#kc-header-wrapper .nutfes-mark {
+  display: inline-block;
+  padding: 2px 10px;
+  margin-right: 6px;
+  border-radius: 4px;
+  background: var(--nutfes-ink);
+  color: #fff;
+  font-weight: 700;
+}
+:root { --keycloak-card-top-color: var(--nutfes-green); }
+.pf-v5-c-login__main {
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .08);
+}
+#kc-page-title { font-size: 22px !important; }
+#kc-error-message .instruction { font-size: 16px; margin-bottom: 20px; }
+.nutfes-back { margin: 8px 0 20px; }
+.nutfes-back a { white-space: normal; height: auto; line-height: 1.5; }
+.pf-v5-c-button.pf-m-primary {
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--nutfes-green);
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: #2b8c46;
+}
+.nutfes-about {
+  border-top: 1px solid var(--nutfes-line);
+  padding-top: 14px;
+  color: var(--nutfes-muted);
+  font-size: 13px;
+  line-height: 1.7;
+}

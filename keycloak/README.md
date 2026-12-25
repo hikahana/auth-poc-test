@@ -18,6 +18,7 @@ keycloak/
 ├── extensions/           Keycloak の拡張（Java）
 │   ├── email/            AUTH-2: アドレスの判定（Authenticator）
 │   └── logout/           AUTH-4: 無効化したらセッションを破棄（イベントリスナー）
+├── themes/nutfes/login/  ログインのテーマ（拒否・無効化のときのエラー画面に、NUTMEG の名前とプロダクトへ戻るリンクを出す）
 ├── terraform/            realm nutfes（main.tf）。中身は modules/realm/
 │   └── modules/realm/    realm・Google・認証フロー・クライアント・client scope・セッションの長さ
 ├── examples/gm2-mock/    GM2 がつなぐ形（B案）をローカルで確かめる Rails アプリ
@@ -40,6 +41,10 @@ keycloak/
 | AUTH-7 | 各クライアントに post logout redirect URI を登録する | `end_session_endpoint` で登録済みの URI に戻り、セッションが消える。登録していない URI は拒否される |
 | AUTH-8 | SSO セッションを操作がなければ 1 日・最長 1 日、アクセストークンを 5 分にした（Terraform の変数 `sso_session_idle_timeout`・`sso_session_max_lifespan`・`access_token_lifespan`） | realm の設定値。アクセストークンが 5 分、refresh token が 1 日で発行され、更新できる |
 | 1 人 1 アカウント | realm は 1 つ。画面ごとの client はすべてこの realm に置く | ある client でログインした同じブラウザは、別の client に Google を通らずに入れる。どちらも同じ `sub` と同じ Keycloak セッション（`sid`）で、そのアドレスのアカウントは 1 つ。無効化するとどの client も更新できなくなる |
+
+**エラー画面（テーマ `nutfes`）**: ログインは Google へ直接行くので、Keycloak の画面が見えるのは、拒否されたとき・無効化されているときのエラー画面だけ。
+この画面に「NUTMEG 共通認証」の名前と、NUTMEG が運営する共通のログインであることを出す。クライアントに `home_url` を登録すると、
+「<クライアント名> に戻る」ボタンが出る（Keycloak の base URL）。どのアドレスなら入れるかは、ここでも出さない（AUTH-2）。
 
 `profile` の scope は、`name` のほかに OIDC 標準の `preferred_username`・`given_name`・`family_name` も載せる。
 役職・所属・role ではないので、そのままにしている。
