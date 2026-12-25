@@ -82,7 +82,7 @@ keycloak/
 | 管理者のアカウント | Terraform の `admins`（master realm のパスワードと TOTP のユーザー）。Google でのログインにするかは未決 | 決まったら master realm に Identity Provider を足す |
 | 最初に接続するプロダクト | `terraform.tfvars.example` に例だけ | `terraform.tfvars` の `clients` に追加する |
 | 一般ユーザー（参加団体など） | 入れない（実行委員だけ） | [#7](https://github.com/hikahana/auth-poc-test/issues/7)。実行委員かどうかをロールで分け、一般ユーザーを入れてよい client を決める |
-| 冗長化 | しない。1 台（Keycloak 1 つ + PostgreSQL 1 つ）。止まったら復旧するまでログインできない（ログイン済みの人はプロダクトのセッションが続く間は使える） | 下の「冗長化するとき」 |
+| 冗長化 | しない。1 台（Keycloak 1 つ + PostgreSQL 1 つ）。止まったら復旧するまでログインできない（ログイン済みの人はプロダクトのセッションが続く間は使える） | [#8](https://github.com/hikahana/auth-poc-test/issues/8)。下の「冗長化するとき」 |
 
 ## ローカルで動かす
 
