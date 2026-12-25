@@ -90,8 +90,8 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -d grant_type=client_credentials 
 if [ "$code" = 200 ]; then echo "FAIL: the bootstrap client still logs in"; exit 1; fi
 echo "  PASS  the bootstrap client is gone (HTTP $code)"
 # Nor does a different one: an existing admin's password is theirs.
-TF_VAR_admin_initial_passwords="{\"$E2E_ADMIN_USERNAME\":\"other-$(openssl rand -hex 16)\"}"
-export TF_VAR_admin_initial_passwords
+other_password=other-$(openssl rand -hex 16)
+export TF_VAR_admin_initial_passwords="{\"$E2E_ADMIN_USERNAME\":\"$other_password\"}"
 set +e
 scripts/terraform.sh plan -input=false -detailed-exitcode -var-file=../test/e2e.tfvars >"$plan_out" 2>&1
 plan_status=$?
