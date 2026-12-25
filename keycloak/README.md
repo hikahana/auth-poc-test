@@ -26,6 +26,7 @@ keycloak/
 ├── scripts/
 │   ├── terraform.sh      Terraform を Docker で実行する（インストール不要）
 │   ├── retire-bootstrap-admin.py  初回起動で作られた一時的な管理者を消す
+│   ├── disable-users.py  入学年度・登録日でアカウントをまとめて無効化する
 │   └── backup.sh         PostgreSQL のバックアップ
 └── test/                 E2E（偽の Google を立てて、ログインを通しで確かめる）
 ```
@@ -216,6 +217,18 @@ Back-Channel Logout を登録したプロダクトに通知が行く。
 **削除はしない。** 削除すると、次に Google でログインしたときにアカウントが作り直される（PoC と同じ理由）。
 `….nutfes@gmail.com` は誰でも作れるので、初回ログインで作られたアカウントに心当たりのない人がいたら無効化する
 （管理画面のユーザー一覧に、作成日時と一緒に出る）。
+
+**まとめて無効化する**（入学年度・登録日）: `scripts/disable-users.py`。引数だけだと対象を表示するだけで、`--yes` で無効化する。
+1 人ずつ管理 API で無効化するので、管理画面で切ったときと同じく、全プロダクトのセッションがその場で消える。
+
+```bash
+export TF_VAR_keycloak_admin_client_secret=...      # nutmeg-terraform のシークレット
+python3 -I scripts/disable-users.py --year 22                            # アドレスが 22. で始まる人を表示
+python3 -I scripts/disable-users.py --year 22 --yes                      # 無効化する
+python3 -I scripts/disable-users.py --registered-before 2026-04-01 --yes # この日より前（JST）に登録された人
+```
+
+`--year` と `--registered-before` を両方付けると、両方に当てはまる人だけになる。入学年度の 2 桁がないアドレスは `--year` に当てはまらない。
 
 ## プロダクト側でやること（仕様書 §6）
 
