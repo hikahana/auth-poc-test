@@ -81,6 +81,8 @@ keycloak/
 | Terraform の state | ローカル（`terraform/terraform.tfstate`、git 管理外） | `versions.tf` に backend を書き、`terraform init -migrate-state` |
 | 管理者のアカウント | Terraform の `admins`（master realm のパスワードと TOTP のユーザー）。Google でのログインにするかは未決 | 決まったら master realm に Identity Provider を足す |
 | 最初に接続するプロダクト | `terraform.tfvars.example` に例だけ | `terraform.tfvars` の `clients` に追加する |
+| 一般ユーザー（参加団体など） | 入れない（実行委員だけ） | [#7](https://github.com/hikahana/auth-poc-test/issues/7)。実行委員かどうかをロールで分け、一般ユーザーを入れてよい client を決める |
+| 冗長化 | しない。1 台（Keycloak 1 つ + PostgreSQL 1 つ）。止まったら復旧するまでログインできない（ログイン済みの人はプロダクトのセッションが続く間は使える） | 下の「冗長化するとき」 |
 
 ## ローカルで動かす
 
@@ -184,6 +186,19 @@ master realm の設定も Terraform で決める。
 
 `nutmeg-terraform` のシークレットは、state に残らない（書き込み専用）。シークレットを変えるときは、新しい値を
 `TF_VAR_terraform_client_secret` に入れて、古い値で `apply` する。そのあと `TF_VAR_keycloak_admin_client_secret` を新しい値に変える。
+
+### 冗長化するとき
+
+今は 1 台で、守っているのはバックアップ（DB を戻せば元に戻る）だけ。冗長化するなら、次の順で足す。
+
+1. **PostgreSQL**: 管理された DB か、ストリーミングレプリケーションで 2 台にする。`KC_DB_URL` を向け先にするだけで、Keycloak の側は変わらない
+2. **Keycloak**: 同じ DB を見る Keycloak を 2 台以上にし、前にロードバランサを置く。Keycloak 26 は、同じ DB を見るもの同士が
+   自動でクラスタになる（セッションは Infinispan で共有。台どうしが 7800 番で通信できる必要がある）。`KC_HOSTNAME` は全台同じにする
+3. **サーバ**: 上の 2 つを別のマシンに分けて、はじめてマシンの故障に耐えられる
+
+1 台のサーバの中で Keycloak を 2 つ並べても、Keycloak の再起動中に止まらないだけで、マシンの故障には効かない。
+どこまでやるかは、サーバを何台用意できるか（インフラの担当との相談）で決まる。このリポジトリで用意するのは
+compose・Caddyfile の設定と、その形での E2E まで。
 
 ### バックアップ
 
