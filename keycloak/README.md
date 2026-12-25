@@ -27,6 +27,7 @@ keycloak/
 │   ├── terraform.sh      Terraform を Docker で実行する（インストール不要）
 │   ├── retire-bootstrap-admin.py  初回起動で作られた一時的な管理者を消す
 │   └── backup.sh         PostgreSQL のバックアップ
+├── docs/production-runbook.md  本番の手順書（立ち上げから運用まで）
 └── test/                 E2E（偽の Google を立てて、ログインを通しで確かめる）
 ```
 
@@ -117,6 +118,8 @@ scripts/terraform.sh apply
 `hd`（ドメイン）での絞り込みは、個人の gmail.com アカウントには使えない。アドレスの判定は AUTH-2 の拡張が行う。
 
 ## 本番（HTTPS）
+
+本番を立てる手順は、順番どおりに [docs/production-runbook.md](docs/production-runbook.md) にまとめてある。この節は各部分の説明。
 
 オンプレのサーバで、Caddy を前に置いて HTTPS で公開する。サーバに既存のリバースプロキシがあれば、それを使って
 `caddy/Caddyfile` と同じこと（`X-Forwarded-*` を付ける、公開するパスを絞る）をすればよい。
