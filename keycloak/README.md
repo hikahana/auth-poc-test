@@ -19,11 +19,13 @@ keycloak/
 │   ├── email/            AUTH-2: アドレスの判定（Authenticator）
 │   └── logout/           AUTH-4: 無効化したらセッションを破棄（イベントリスナー）
 ├── themes/nutfes/login/  ログインのテーマ（拒否・無効化のときのエラー画面に、NUTMEG の名前とプロダクトへ戻るリンクを出す）
-├── terraform/            realm nutfes（main.tf）。中身は modules/realm/
-│   └── modules/realm/    realm・Google・認証フロー・クライアント・client scope・セッションの長さ
+├── terraform/            realm nutfes と master（main.tf）。中身は modules/
+│   ├── modules/realm/    realm・Google・認証フロー・クライアント・client scope・セッションの長さ
+│   └── modules/master/   master realm: 管理者・Terraform 用のクライアント・ブルートフォース対策
 ├── examples/gm2-mock/    GM2 がつなぐ形（B案）をローカルで確かめる Rails アプリ
 ├── scripts/
 │   ├── terraform.sh      Terraform を Docker で実行する（インストール不要）
+│   ├── retire-bootstrap-admin.py  初回起動で作られた一時的な管理者を消す
 │   └── backup.sh         PostgreSQL のバックアップ
 └── test/                 E2E（偽の Google を立てて、ログインを通しで確かめる）
 ```
@@ -76,7 +78,7 @@ keycloak/
 |---|---|---|
 | ドメイン（issuer） | `.env` の `KC_HOSTNAME`。issuer は `<KC_HOSTNAME>/realms/nutfes` | 最初のプロダクトを接続する前に確定させる。後から変えると全プロダクトの設定が壊れる |
 | Terraform の state | ローカル（`terraform/terraform.tfstate`、git 管理外） | `versions.tf` に backend を書き、`terraform init -migrate-state` |
-| 管理者のアカウント | 初回起動で作られる一時的な管理者（master realm のユーザー `admin` と、Terraform 用のクライアント `terraform`） | 恒久的な管理者を作り、一時的なものを消す（下記） |
+| 管理者のアカウント | Terraform の `admins`（master realm のパスワードと TOTP のユーザー）。Google でのログインにするかは未決 | 決まったら master realm に Identity Provider を足す |
 | 最初に接続するプロダクト | `terraform.tfvars.example` に例だけ | `terraform.tfvars` の `clients` に追加する |
 
 ## ローカルで動かす
@@ -135,13 +137,47 @@ docker compose -f compose.yaml -f compose.https.yaml up -d --build --wait
 
 ### 管理者
 
-初回起動で作られる管理者は一時的なもの（管理画面に警告が出る）。運用を始める前に:
+初回起動で作られる管理者（master realm のユーザー `admin` とクライアント `terraform`）は一時的なもので、管理画面に警告が出る。
+恒久的なものは Terraform（`terraform/modules/master`）で作る。運用を始める前に、1 回だけ次の手順を行う。
 
-1. master realm に恒久的な管理者ユーザーを作り、`admin` ロールを付ける（管理者のアカウントの持ち方は未決なので、
-   決まるまでは master realm のパスワードのユーザーでよい）
-2. Terraform 用に、master realm にサービスアカウントのクライアントを作り、`admin` ロールを付ける。
-   `keycloak_admin_client_id` / `TF_VAR_keycloak_admin_client_secret` をそれに変える
-3. 一時的なユーザー `admin` とクライアント `terraform` を消す
+1. `terraform.tfvars` の `admins` に管理者を書き、次の 2 つを `TF_VAR_*` で渡して、一時的なクライアントで `apply` する
+   - `TF_VAR_terraform_client_secret`: Terraform 用の恒久的なクライアント `nutmeg-terraform` のシークレット（32 文字以上）
+   - `TF_VAR_admin_initial_passwords`: 管理者ごとの初回パスワード（12 文字以上）
+
+   ```bash
+   export TF_VAR_terraform_client_secret=$(openssl rand -hex 32)
+   export TF_VAR_admin_initial_passwords='{"yamada":"..."}'
+   scripts/terraform.sh apply
+   ```
+2. Terraform を恒久的なクライアントに切り替え、`plan` に差分がないことを確かめる
+
+   ```bash
+   export TF_VAR_keycloak_admin_client_id=nutmeg-terraform
+   export TF_VAR_keycloak_admin_client_secret=$TF_VAR_terraform_client_secret
+   scripts/terraform.sh plan
+   ```
+3. 一時的な管理者とクライアントを消す。引数なしで消すものを表示し、`--yes` で消す
+
+   ```bash
+   python3 -I scripts/retire-bootstrap-admin.py
+   python3 -I scripts/retire-bootstrap-admin.py --yes
+   ```
+
+   恒久的な管理者がいないとき、または一時的なクライアントで実行したときは、何も消さずに止まる。
+
+管理者は、初回ログインでパスワードを変え、認証アプリ（TOTP）を登録する。管理者の追加と削除は `admins` を変える PR で行う。
+初回パスワードは `TF_VAR_admin_initial_passwords` の値を変えると設定し直される（パスワードを忘れた人向け）。
+master realm の設定も Terraform で決める。
+
+| 設定 | 値 |
+|---|---|
+| ブルートフォース対策 | 5 回間違えるとロックする。ロックは 1 分から始まり、最長 15 分。ほかの管理者が解除できる |
+| ログインが続く時間 | 操作がなければ 30 分、最長 10 時間（`admin_session_idle_timeout`・`admin_session_max_lifespan`） |
+| パスワードの条件 | 12 文字以上、ユーザー名・メールアドレスと違う、直近 3 回と違う |
+| 記録 | 管理画面へのログインと、管理者・Terraform の変更（90 日） |
+
+`nutmeg-terraform` のシークレットは、state に残らない（書き込み専用）。シークレットを変えるときは、新しい値を
+`TF_VAR_terraform_client_secret` に入れて、古い値で `apply` する。そのあと `TF_VAR_keycloak_admin_client_secret` を新しい値に変える。
 
 ### バックアップ
 

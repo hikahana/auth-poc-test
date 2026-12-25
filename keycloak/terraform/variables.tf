@@ -137,3 +137,62 @@ variable "client_secrets" {
     error_message = "Client secrets must be at least 32 characters (openssl rand -base64 32)."
   }
 }
+
+# --- Master realm (administrators and Terraform itself) ----------------------------------
+
+variable "terraform_client_id" {
+  description = "Permanent master-realm client Terraform uses once the bootstrap one is retired."
+  type        = string
+  default     = "nutmeg-terraform"
+
+  validation {
+    condition     = var.terraform_client_id != "terraform"
+    error_message = "\"terraform\" is the bootstrap client's name (KC_BOOTSTRAP_ADMIN_CLIENT_ID); pick another."
+  }
+}
+
+variable "terraform_client_secret" {
+  description = "Secret of terraform_client_id (TF_VAR_terraform_client_secret, >= 32 random characters). null: not created."
+  type        = string
+  sensitive   = true
+  default     = null
+
+  validation {
+    condition     = var.terraform_client_secret == null || length(coalesce(var.terraform_client_secret, "")) >= 32
+    error_message = "terraform_client_secret must be at least 32 characters."
+  }
+}
+
+variable "admins" {
+  description = "Permanent administrators of Keycloak, keyed by username. Each logs in to the admin console with a password and TOTP."
+  type = map(object({
+    email      = string
+    first_name = string
+    last_name  = string
+  }))
+  default = {}
+
+  validation {
+    condition     = !contains(keys(var.admins), "admin")
+    error_message = "\"admin\" is the bootstrap administrator's name (KC_BOOTSTRAP_ADMIN_USERNAME); pick another."
+  }
+}
+
+variable "admin_initial_passwords" {
+  description = "One-time password per admin (TF_VAR_admin_initial_passwords). Changed at the first login; changing it here sets a new one."
+  type        = map(string)
+  sensitive   = true
+  default     = {}
+}
+
+variable "admin_session_idle_timeout" {
+  description = "How long the admin console stays logged in without use."
+  type        = string
+  default     = "30m"
+}
+
+variable "admin_session_max_lifespan" {
+  description = "How long the admin console stays logged in at most."
+  type        = string
+  default     = "10h"
+}

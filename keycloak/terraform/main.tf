@@ -37,3 +37,21 @@ module "nutfes" {
   sso_session_max_lifespan = var.sso_session_max_lifespan
   access_token_lifespan    = var.access_token_lifespan
 }
+
+# Keycloak creates the master realm itself; take it over instead of creating it.
+import {
+  to = module.master.keycloak_realm.master
+  id = "master"
+}
+
+module "master" {
+  source = "./modules/master"
+
+  terraform_client_id     = var.terraform_client_id
+  terraform_client_secret = var.terraform_client_secret
+  admins                  = var.admins
+  admin_initial_passwords = var.admin_initial_passwords
+
+  sso_session_idle_timeout = var.admin_session_idle_timeout
+  sso_session_max_lifespan = var.admin_session_max_lifespan
+}

@@ -11,17 +11,24 @@ plan_out=$(mktemp)
 trap 'rm -f "$plan_out"' EXIT
 compose=(docker compose -p "$project" -f compose.yaml -f test/compose.e2e.yaml)
 
-export POSTGRES_PASSWORD=e2e-$(openssl rand -hex 16)
-export KC_BOOTSTRAP_ADMIN_PASSWORD=e2e-$(openssl rand -hex 16)
+POSTGRES_PASSWORD=e2e-$(openssl rand -hex 16)
+KC_BOOTSTRAP_ADMIN_PASSWORD=e2e-$(openssl rand -hex 16)
 export KC_BOOTSTRAP_ADMIN_CLIENT_ID=terraform
-export KC_BOOTSTRAP_ADMIN_CLIENT_SECRET=e2e-$(openssl rand -hex 16)
+KC_BOOTSTRAP_ADMIN_CLIENT_SECRET=e2e-$(openssl rand -hex 16)
 export KC_HOSTNAME=http://localhost:18080
 
 export E2E_KC_URL=$KC_HOSTNAME
 export E2E_ADMIN_CLIENT_ID=$KC_BOOTSTRAP_ADMIN_CLIENT_ID
 export E2E_ADMIN_CLIENT_SECRET=$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET
-export E2E_MOCK_CLIENT_SECRET=$(openssl rand -hex 32)
-export E2E_CONFIDENTIAL_SECRET=$(openssl rand -hex 32)
+E2E_MOCK_CLIENT_SECRET=$(openssl rand -hex 32)
+E2E_CONFIDENTIAL_SECRET=$(openssl rand -hex 32)
+# The permanent Terraform client and administrator (module master) that replace the bootstrap ones.
+export E2E_TERRAFORM_CLIENT_ID=nutmeg-terraform
+E2E_TERRAFORM_CLIENT_SECRET=$(openssl rand -hex 32)
+export E2E_ADMIN_USERNAME=e2e-admin
+E2E_ADMIN_PASSWORD=e2e-$(openssl rand -hex 16)
+# Assigned first, exported here: "export X=$(...)" would hide a failing openssl from set -e.
+export POSTGRES_PASSWORD KC_BOOTSTRAP_ADMIN_PASSWORD KC_BOOTSTRAP_ADMIN_CLIENT_SECRET E2E_MOCK_CLIENT_SECRET E2E_CONFIDENTIAL_SECRET E2E_TERRAFORM_CLIENT_SECRET E2E_ADMIN_PASSWORD
 
 echo "== starting a fresh stack"
 "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
@@ -43,6 +50,8 @@ export TF_ISOLATE_VARS=1
 export TF_VAR_keycloak_admin_client_secret=$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET
 export TF_VAR_mock_upstream="{\"issuer\":\"$KC_HOSTNAME/realms/mock-google\",\"client_id\":\"nutfes-broker\",\"client_secret\":\"$E2E_MOCK_CLIENT_SECRET\"}"
 export TF_VAR_client_secrets="{\"e2e-confidential\":\"$E2E_CONFIDENTIAL_SECRET\"}"
+export TF_VAR_terraform_client_secret=$E2E_TERRAFORM_CLIENT_SECRET
+export TF_VAR_admin_initial_passwords="{\"$E2E_ADMIN_USERNAME\":\"$E2E_ADMIN_PASSWORD\"}"
 scripts/terraform.sh apply -input=false -auto-approve -var-file=../test/e2e.tfvars
 
 echo "== terraform plan shows no drift"
@@ -56,6 +65,40 @@ if [ "$plan_status" -ne 0 ]; then
   exit 1
 fi
 echo "  PASS  no changes"
+
+echo "== switch Terraform to its permanent client and retire the bootstrap admin"
+export TF_VAR_keycloak_admin_client_id=$E2E_TERRAFORM_CLIENT_ID
+export TF_VAR_keycloak_admin_client_secret=$E2E_TERRAFORM_CLIENT_SECRET
+export TF_VAR_keycloak_url=$KC_HOSTNAME
+set +e
+scripts/terraform.sh plan -input=false -detailed-exitcode -var-file=../test/e2e.tfvars >"$plan_out" 2>&1
+plan_status=$?
+set -e
+if [ "$plan_status" -ne 0 ]; then
+  cat "$plan_out"
+  echo "FAIL: plan with the permanent client is not empty (exit $plan_status)"
+  exit 1
+fi
+echo "  PASS  the permanent client plans with no changes"
+python3 -I scripts/retire-bootstrap-admin.py | sed 's/^/  /'
+python3 -I scripts/retire-bootstrap-admin.py --yes | sed 's/^/  /'
+code="$(curl -s -o /dev/null -w '%{http_code}' -d grant_type=client_credentials \
+  -d "client_id=$KC_BOOTSTRAP_ADMIN_CLIENT_ID" --data-urlencode "client_secret=$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET" \
+  "$KC_HOSTNAME/realms/master/protocol/openid-connect/token")"
+if [ "$code" = 200 ]; then echo "FAIL: the bootstrap client still logs in"; exit 1; fi
+echo "  PASS  the bootstrap client is gone (HTTP $code)"
+set +e
+scripts/terraform.sh plan -input=false -detailed-exitcode -var-file=../test/e2e.tfvars >"$plan_out" 2>&1
+plan_status=$?
+set -e
+if [ "$plan_status" -ne 0 ]; then
+  cat "$plan_out"
+  echo "FAIL: plan after retiring the bootstrap admin is not empty (exit $plan_status)"
+  exit 1
+fi
+echo "  PASS  and Terraform still plans with no changes"
+export E2E_ADMIN_CLIENT_ID=$E2E_TERRAFORM_CLIENT_ID
+export E2E_ADMIN_CLIENT_SECRET=$E2E_TERRAFORM_CLIENT_SECRET
 
 echo "== terraform rejects a wildcard redirect URI"
 if scripts/terraform.sh plan -input=false -var-file=../test/e2e.tfvars \
