@@ -24,13 +24,13 @@ func TestEligibility(t *testing.T) {
 	for email, want := range map[string]bool{
 		"22.x.example.nutfes@gmail.com":   true,
 		" 22.X.Example.NUTFES@Gmail.com ": true,
-		"taro.nutfes@gmail.com":          true,
-		".nutfes@gmail.com":              false,
-		"nutfes@gmail.com":               false,
-		"taro@gmail.com":                 false,
-		"taro.nutfes@example.com":        false,
-		"taro.nutfes@gmail.com.evil.com": false,
-		"s221066@stn.nagaokaut.ac.jp":    false,
+		"taro.nutfes@gmail.com":           true,
+		".nutfes@gmail.com":               false,
+		"nutfes@gmail.com":                false,
+		"taro@gmail.com":                  false,
+		"taro.nutfes@example.com":         false,
+		"taro.nutfes@gmail.com.evil.com":  false,
+		"s221066@stn.nagaokaut.ac.jp":     false,
 	} {
 		if got := Eligible(email); got != want {
 			t.Errorf("Eligible(%q) = %v, want %v", email, got, want)
@@ -44,9 +44,9 @@ func TestEntryYear(t *testing.T) {
 		ok   bool
 	}{
 		"22.x.example.nutfes@gmail.com": {22, true},
-		"05.a.b.nutfes@gmail.com":      {5, true},
-		"taro.nutfes@gmail.com":        {0, false},
-		"2022.taro.nutfes@gmail.com":   {0, false},
+		"05.a.b.nutfes@gmail.com":       {5, true},
+		"taro.nutfes@gmail.com":         {0, false},
+		"2022.taro.nutfes@gmail.com":    {0, false},
 	}
 	for email, want := range cases {
 		y, ok := EntryYear(email)
