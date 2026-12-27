@@ -1,0 +1,27 @@
+# How Caddy reaches Keycloak, imported by Caddyfile (and by the E2E's test/Caddyfile.e2e).
+# One node, keycloak:8080, unless KEYCLOAK_UPSTREAMS lists them all (compose.ha.yaml).
+(keycloak) {
+	reverse_proxy {$KEYCLOAK_UPSTREAMS:keycloak:8080} {
+		# A browser stays on one node while that node is up. Not needed for correctness (every
+		# node can serve every session); it only saves the nodes looking things up from each other.
+		lb_policy cookie nutmeg_lb
+
+		# Only nodes that report ready get requests: the health endpoint is on Keycloak's
+		# management port (KC_HEALTH_ENABLED in the Dockerfile), which is not exposed outside.
+		health_uri /health/ready
+		health_port 9000
+		health_interval 2s
+		health_timeout 2s
+
+		# The seconds before the health check notices that a node has gone: a request that cannot
+		# reach the node is tried on another at once. A node that takes the request and never
+		# answers (frozen, or its machine lost) is given up after 10 s; a GET is then tried on
+		# another node, other requests get 504. Without the limit they would wait forever.
+		transport http {
+			response_header_timeout 10s
+		}
+		lb_try_duration 15s
+		lb_try_interval 250ms
+		fail_duration 10s
+	}
+}

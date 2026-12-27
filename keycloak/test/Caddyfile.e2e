@@ -1,0 +1,7 @@
+# E2E only (test/e2e.sh --ha): plain HTTP on 18080 and every path (the mock Google realm too),
+# through the same load balancing as production (caddy/keycloak.caddy).
+import keycloak.caddy
+
+:18080 {
+	import keycloak
+}

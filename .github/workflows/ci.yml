@@ -70,6 +70,23 @@ jobs:
         if: failure()
         run: docker logs nutmeg-auth-e2e-keycloak-1 2>&1 | tail -300 || true
 
+  keycloak-e2e-ha:
+    name: Keycloak E2E, two nodes behind Caddy (issue #8)
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # The same checks through the load balancer, then one node is stopped, killed and frozen in
+      # turn (test/e2e.py ha).
+      - run: keycloak/test/e2e.sh --ha --down
+      - name: logs
+        if: failure()
+        run: |
+          for c in nutmeg-auth-e2e-keycloak-1 nutmeg-auth-e2e-keycloak-2-1 nutmeg-auth-e2e-caddy-1; do
+            echo "::group::$c"; docker logs "$c" 2>&1 | tail -300; echo "::endgroup::"
+          done
+
   gm2-mock:
     name: GM2 mock against Keycloak
     needs: lint

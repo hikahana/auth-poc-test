@@ -3,13 +3,30 @@
 # applies the Terraform config with a mock Google, and runs test/e2e.py against it.
 #   test/e2e.sh          # leaves the stack running for a look at http://localhost:18080
 #   test/e2e.sh --down   # removes it afterwards
+#   test/e2e.sh --ha     # two Keycloak nodes behind Caddy (compose.ha.yaml): the same checks
+#                        # through the load balancer, then a node is stopped, killed and frozen
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+ha=false
+down=false
+for arg in "$@"; do
+  case $arg in
+    --ha) ha=true ;;
+    --down) down=true ;;
+    *) echo "usage: $0 [--ha] [--down]" >&2; exit 2 ;;
+  esac
+done
 
 project=nutmeg-auth-e2e
 plan_out=$(mktemp)
 trap 'rm -f "$plan_out"' EXIT
 compose=(docker compose -p "$project" -f compose.yaml -f test/compose.e2e.yaml)
+if $ha; then
+  compose=(docker compose -p "$project" -f compose.yaml -f compose.ha.yaml -f test/compose.e2e.yaml -f test/compose.e2e-ha.yaml)
+fi
+# For test/e2e.py ha, which stops and starts the nodes.
+export E2E_COMPOSE="${compose[*]}"
 
 POSTGRES_PASSWORD=e2e-$(openssl rand -hex 16)
 KC_BOOTSTRAP_ADMIN_PASSWORD=e2e-$(openssl rand -hex 16)
@@ -120,6 +137,11 @@ fi
 echo "== e2e"
 python3 -I test/e2e.py run
 
-if [ "${1:-}" = "--down" ]; then
+if $ha; then
+  echo "== two nodes: one stopped, killed, frozen"
+  python3 -I test/e2e.py ha
+fi
+
+if $down; then
   "${compose[@]}" down -v --remove-orphans
 fi

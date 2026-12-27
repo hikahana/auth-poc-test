@@ -18,11 +18,14 @@ services:
     environment:
       AUTH_DOMAIN: ${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}
       ADMIN_ALLOWED_CIDRS: ${ADMIN_ALLOWED_CIDRS:-127.0.0.1/32}
+      # One node by default; compose.ha.yaml lists both.
+      KEYCLOAK_UPSTREAMS: keycloak:8080
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Caddyfile and keycloak.caddy (which it imports).
+      - ./caddy:/etc/caddy:ro
       - caddy_data:/data
       - caddy_config:/config
 
