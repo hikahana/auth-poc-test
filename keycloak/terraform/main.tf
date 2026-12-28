@@ -1,6 +1,8 @@
 # One realm (spec §4): one person is one Keycloak account, whichever product or screen they open.
-# Google only, accounts created on first login, disabling ends every session. MVP: only
-# ….nutfes@gmail.com (実行委員) gets in (AUTH-2); every product screen is a client of this realm.
+# Staff (….nutfes@gmail.com, 実行委員) come through Google, and their accounts are created on first
+# login (AUTH-2, AUTH-3); disabling ends every session. Every product screen is a client of this
+# realm, for staff only unless staff_only = false: then general users (参加団体 and others) get in
+# too, through Google or by signing up with an email address.
 
 locals {
   # Fill the optional fields so the module gets one object type.
@@ -14,6 +16,7 @@ locals {
       web_origins               = c.web_origins
       backchannel_logout_url    = c.backchannel_logout_url
       home_url                  = c.home_url
+      staff_only                = c.staff_only
     }
   }
 }
@@ -24,6 +27,11 @@ module "nutfes" {
   name          = var.realm_name
   display_name  = "NUTMEG 共通認証基盤"
   email_pattern = var.email_pattern
+  staff_group   = var.staff_group
+
+  password_policy = var.password_policy
+  smtp            = var.smtp
+  smtp_password   = var.smtp_password
 
   google_client_id     = var.google_client_id
   google_client_secret = var.google_client_secret

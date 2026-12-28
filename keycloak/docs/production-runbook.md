@@ -17,6 +17,7 @@
 | 管理者（2 人以上を推奨） | `terraform.tfvars` の `admins` | `admins` を変える PR で足し引きできる |
 | Terraform の state の置き場所 | `terraform/versions.tf` の backend | `terraform init -migrate-state` で移せる |
 | シークレットの保管場所（パスワードマネージャなど） | — | — |
+| 一般ユーザー（参加団体など）も入れる画面と、そのメールの送信元（Gmail） | `terraform.tfvars` の `clients`（`staff_only = false`）と `smtp` | いつでも変えられる。一般ユーザーの画面を作らないうちは、メールの設定は要らない |
 
 管理者が 1 人だけだと、その人が TOTP の端末をなくしたときに戻せなくなる。2 人以上にする。
 
@@ -95,6 +96,7 @@ chmod 600 terraform/terraform.tfvars
 - `google_client_id` = 4. のクライアント ID
 - `clients` = 最初につなぐプロダクト（8. で詳しく書く。まだなら `{}` でよい）
 - `admins` = 0. で決めた管理者
+- `smtp` = 一般ユーザーも入れる画面（`staff_only = false`）があるときだけ（8.）
 
 シークレットは `TF_VAR_*` で渡す。シェルの履歴に残らないよう、`read -rs` で入れる。
 
@@ -163,6 +165,8 @@ TF_VAR_client_secrets='{...}'
 - redirect URI・post logout redirect URI は、本番・ステージングなど使うものをすべて完全な形で書く
 - 無効化をすぐ知りたいプロダクトは `backchannel_logout_url` を書く
 - エラー画面から戻れるように `home_url` を書く
+- 一般ユーザー（参加団体など）も入れる画面は `staff_only = false` にする。登録・パスワードの再設定でメールを送るので、
+  先に下の「メールの送信元」を設定する。`staff_only` を書かない画面は、実行委員だけが入れる
 
 ```bash
 scripts/terraform.sh plan
@@ -177,6 +181,28 @@ scripts/terraform.sh output
 - [README の「プロダクト側でやること」](../README.md#プロダクト側でやること仕様書-6)
 
 `clients` の変更は PR で行い、マージしてからサーバで `apply` する。
+
+### メールの送信元（`staff_only = false` の画面があるとき）
+
+GM2 と同じく、Gmail のアプリパスワードで送る。
+
+1. 送信元にする Gmail アカウントで 2 段階認証を有効にし、Google アカウント > セキュリティ > アプリ パスワード で作る
+2. `terraform.tfvars` の `smtp` に書く（例は `terraform.tfvars.example`。`host = "smtp.gmail.com"`、`port = 587`、`from` と `username` はそのアドレス）
+3. アプリパスワードを `TF_VAR_smtp_password` で渡して `apply` する
+
+   ```bash
+   read -rs TF_VAR_smtp_password && export TF_VAR_smtp_password
+   scripts/terraform.sh apply
+   ```
+
+アプリパスワードは state に入る（Google の client secret と同じ）。`apply` のたびに渡す。
+Gmail は 1 日に送れる数に上限がある（個人のアカウントで 500 通ほど）。登録が一度に集まる時期は気をつける。
+
+確かめること（一般ユーザーの画面のログインから）:
+
+- 「新規登録」でメールアドレスを入れると確認のメールが届き、リンクからパスワードを決めて入れる
+- 「パスワードをお忘れですか？」でメールが届く。実行委員のアドレスでは届かず、「Google でログイン」へ案内される
+- 一般ユーザーのアカウントで、実行委員だけの画面に入ろうとすると「このメールアドレスではログインできません」になる
 
 ## 9. バックアップ
 
@@ -209,6 +235,7 @@ realm・Google・認証フロー・クライアントは、Terraform のコー�
 
 管理画面 > `nutfes` > ユーザー > 対象 > 「有効」を切る。**削除はしない**（次のログインで作り直される）。
 卒業生などをまとめて止めるときは `scripts/disable-users.py`を使う（引数なしでは対象を表示するだけ、`--yes` で無効化）。
+対象はグループ「実行委員」の人だけで、一般ユーザーには触らない。
 
 ```bash
 python3 -I scripts/disable-users.py --year 22          # メールが 22. で始まるアカウント
@@ -223,11 +250,14 @@ python3 -I scripts/disable-users.py --year 22 --yes
 - `nutmeg-terraform`: 新しい値を `TF_VAR_terraform_client_secret` に入れ、古い値（`TF_VAR_keycloak_admin_client_secret`）のまま `apply`。
   そのあと `TF_VAR_keycloak_admin_client_secret` を新しい値にする
 - Google: Google Cloud でシークレットを追加し、`TF_VAR_google_client_secret` を変えて `apply`。確かめてから古いほうを消す
+- メール: 新しいアプリパスワードを作り、`TF_VAR_smtp_password` を変えて `apply`。確かめてから古いほうを消す
 
 ### Keycloak を上げる
 
 1. 開発環境で、`Dockerfile` の `KEYCLOAK_VERSION` と `extensions/pom.xml` の `keycloak.version` を揃えて変え、
-   `test/e2e.sh --down` を通す（拡張は Keycloak の内部 API を使っている）。PR にして CI を通す
+   `test/e2e.sh --down` を通す（拡張は Keycloak の内部 API を使っている）。PR にして CI を通す。
+   `Dockerfile` の keycloak-restrict-client-auth も、新しい Keycloak に対応した版があればそれにする
+   （`RESTRICT_CLIENT_AUTH_VERSION` と、リリースの jar の `RESTRICT_CLIENT_AUTH_SHA256`）
 2. 本番で `scripts/backup.sh` を実行する
 3. `git pull` して `docker compose -f compose.yaml -f compose.https.yaml up -d --build --wait`
 4. `scripts/terraform.sh plan` に差分がないこと、7. のログインができることを確かめる
@@ -244,6 +274,7 @@ python3 -I scripts/disable-users.py --year 22 --yes
 - [ ] 一時的な管理者とクライアントを消した。`nutmeg-terraform` で `plan` が「No changes.」
 - [ ] 管理者が 2 人以上いて、全員が TOTP を登録した
 - [ ] 実行委員のアカウントで入れ、それ以外の Gmail が拒否される
+- [ ] 一般ユーザーの画面があるなら、登録とパスワードの再設定のメールが届き、一般ユーザーは実行委員だけの画面に入れない
 - [ ] state の置き場所を決めた（決まるまではサーバのローカルで、権限を絞っている）
 - [ ] バックアップが cron で動き、別のマシンにコピーされている
 - [ ] リストアを 1 回試し、署名鍵（`kid`）が戻った

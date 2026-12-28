@@ -2,6 +2,12 @@ locals {
   # What every client gets (AUTH-5): sub (basic), email and email_verified (email), name
   # (profile). No "roles", so no realm_access / resource_access; roles come from HR.
   client_default_scopes = ["basic", "email", "profile"]
+
+  # Screens open to general users (参加団体 and others) besides staff. With none, the realm is the
+  # MVP's: Google only, staff only, no sign-up.
+  general_clients = { for id, c in var.clients : id => c if !c.staff_only }
+  staff_clients   = { for id, c in var.clients : id => c if c.staff_only }
+  general_users   = length(local.general_clients) > 0
 }
 
 resource "keycloak_realm" "this" {
@@ -11,12 +17,53 @@ resource "keycloak_realm" "this" {
   # themes/nutfes: says the page is NUTMEG's and leads back to the product (client home_url).
   login_theme = "nutfes"
 
-  # Accounts come only from Google (AUTH-1, AUTH-3): no sign-up form, no passwords to reset.
-  registration_allowed   = false
-  reset_password_allowed = false
-  remember_me            = false
-  verify_email           = false
-  edit_username_allowed  = false
+  # Staff come only through Google (AUTH-1, AUTH-3). Once a screen is open to general users, they
+  # may also sign up with an email address: Keycloak sends a link to confirm it, and the password is
+  # set after that. Sign-up is refused on staff-only screens and for staff addresses
+  # (nutfes-registration-policy in flows.tf). The username is always the email address.
+  registration_allowed           = local.general_users
+  registration_email_as_username = true
+  login_with_email_allowed       = true
+  duplicate_emails_allowed       = false
+  reset_password_allowed         = local.general_users
+  verify_email                   = local.general_users
+  remember_me                    = false
+  edit_username_allowed          = false
+  password_policy                = var.password_policy
+
+  dynamic "smtp_server" {
+    for_each = var.smtp == null ? [] : [var.smtp]
+    content {
+      host              = smtp_server.value.host
+      port              = smtp_server.value.port
+      from              = smtp_server.value.from
+      from_display_name = smtp_server.value.from_display_name
+      starttls          = smtp_server.value.starttls
+      ssl               = smtp_server.value.ssl
+
+      dynamic "auth" {
+        for_each = smtp_server.value.username == null ? [] : [smtp_server.value.username]
+        content {
+          username = auth.value
+          password = var.smtp_password
+        }
+      }
+    }
+  }
+
+  security_defenses {
+    # Guessing a general user's password: 10 misses lock the account for 1 minute at first, growing
+    # to 15 minutes. Temporary, so nobody can lock someone else out for good. Staff have no password.
+    brute_force_detection {
+      permanent_lockout                = false
+      max_login_failures               = 10
+      wait_increment_seconds           = 60
+      max_failure_wait_seconds         = 15 * 60
+      failure_reset_time_seconds       = 12 * 60 * 60
+      quick_login_check_milli_seconds  = 1000
+      minimum_quick_login_wait_seconds = 60
+    }
+  }
 
   ssl_required                = "external"
   default_signature_algorithm = "RS256"
@@ -34,6 +81,17 @@ resource "keycloak_realm" "this" {
 
   # Deleting the realm deletes every account and the signing keys.
   terraform_deletion_protection = true
+
+  lifecycle {
+    precondition {
+      condition     = !local.general_users || var.smtp != null
+      error_message = "A client with staff_only = false lets people sign up, which needs smtp (the confirmation email)."
+    }
+    precondition {
+      condition     = var.smtp == null || (var.smtp.username == null) == (var.smtp_password == null)
+      error_message = "Set smtp_password together with smtp.username (or neither)."
+    }
+  }
 }
 
 # What clients created later (outside Terraform too) start with. Set through these resources: the

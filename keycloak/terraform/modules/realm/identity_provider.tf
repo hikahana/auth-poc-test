@@ -32,9 +32,10 @@ resource "keycloak_oidc_google_identity_provider" "google" {
   }
 
   depends_on = [
-    keycloak_authentication_execution.first_broker_create_user,
+    keycloak_authentication_execution.first_broker_verify_by_email,
     keycloak_authentication_execution_config.first_broker_email_policy,
     keycloak_authentication_execution_config.post_broker_email_policy,
+    keycloak_group.staff,
   ]
 }
 
@@ -70,8 +71,9 @@ resource "keycloak_oidc_identity_provider" "mock_upstream" {
   }
 
   depends_on = [
-    keycloak_authentication_execution.first_broker_create_user,
+    keycloak_authentication_execution.first_broker_verify_by_email,
     keycloak_authentication_execution_config.first_broker_email_policy,
     keycloak_authentication_execution_config.post_broker_email_policy,
+    keycloak_group.staff,
   ]
 }

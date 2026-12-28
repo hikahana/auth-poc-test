@@ -22,13 +22,16 @@ export E2E_ADMIN_CLIENT_ID=$KC_BOOTSTRAP_ADMIN_CLIENT_ID
 export E2E_ADMIN_CLIENT_SECRET=$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET
 E2E_MOCK_CLIENT_SECRET=$(openssl rand -hex 32)
 E2E_CONFIDENTIAL_SECRET=$(openssl rand -hex 32)
+E2E_GENERAL_SECRET=$(openssl rand -hex 32)
+E2E_SMTP_PASSWORD=e2e-$(openssl rand -hex 8)
+export E2E_MAILPIT_URL=http://localhost:18025
 # The permanent Terraform client and administrator (module master) that replace the bootstrap ones.
 export E2E_TERRAFORM_CLIENT_ID=nutmeg-terraform
 E2E_TERRAFORM_CLIENT_SECRET=$(openssl rand -hex 32)
 export E2E_ADMIN_USERNAME=e2e-admin
 E2E_ADMIN_PASSWORD=e2e-$(openssl rand -hex 16)
 # Assigned first, exported here: "export X=$(...)" would hide a failing openssl from set -e.
-export POSTGRES_PASSWORD KC_BOOTSTRAP_ADMIN_PASSWORD KC_BOOTSTRAP_ADMIN_CLIENT_SECRET E2E_MOCK_CLIENT_SECRET E2E_CONFIDENTIAL_SECRET E2E_TERRAFORM_CLIENT_SECRET E2E_ADMIN_PASSWORD
+export POSTGRES_PASSWORD KC_BOOTSTRAP_ADMIN_PASSWORD KC_BOOTSTRAP_ADMIN_CLIENT_SECRET E2E_MOCK_CLIENT_SECRET E2E_CONFIDENTIAL_SECRET E2E_GENERAL_SECRET E2E_SMTP_PASSWORD E2E_TERRAFORM_CLIENT_SECRET E2E_ADMIN_PASSWORD
 
 echo "== starting a fresh stack"
 "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
@@ -49,7 +52,8 @@ export TF_WORKSPACE=e2e
 export TF_ISOLATE_VARS=1
 export TF_VAR_keycloak_admin_client_secret=$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET
 export TF_VAR_mock_upstream="{\"issuer\":\"$KC_HOSTNAME/realms/mock-google\",\"client_id\":\"nutfes-broker\",\"client_secret\":\"$E2E_MOCK_CLIENT_SECRET\"}"
-export TF_VAR_client_secrets="{\"e2e-confidential\":\"$E2E_CONFIDENTIAL_SECRET\"}"
+export TF_VAR_client_secrets="{\"e2e-confidential\":\"$E2E_CONFIDENTIAL_SECRET\",\"e2e-general\":\"$E2E_GENERAL_SECRET\"}"
+export TF_VAR_smtp_password=$E2E_SMTP_PASSWORD
 export TF_VAR_terraform_client_secret=$E2E_TERRAFORM_CLIENT_SECRET
 export TF_VAR_admin_initial_passwords="{\"$E2E_ADMIN_USERNAME\":\"$E2E_ADMIN_PASSWORD\"}"
 scripts/terraform.sh apply -input=false -auto-approve -var-file=../test/e2e.tfvars
