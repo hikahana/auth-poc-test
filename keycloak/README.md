@@ -29,6 +29,8 @@ keycloak/
 │   ├── disable-users.py  入学年度・登録日でアカウントをまとめて無効化する
 │   └── backup.sh         PostgreSQL のバックアップ
 ├── docs/production-runbook.md  本番の手順書（立ち上げから運用まで）
+├── docs/tables.md              テーブル構成（ER 図）
+├── docs/service-logins.md      サービスごとの今の認証方式と、移行するときにやること
 └── test/                 E2E（偽の Google を立てて、ログインを通しで確かめる）
 ```
 
