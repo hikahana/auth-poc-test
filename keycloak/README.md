@@ -265,6 +265,13 @@ python3 -I scripts/disable-users.py --registered-before 2026-04-01 --yes # こ�
   （`logout_token` という JWT が POST される。署名を検証し、`sub` のユーザーのセッションを消す）。
   無効化した人をプロダクトで削除しない（例: Group Manager の `User` を消すと `user_detail`・`groups`・`memos` も消える）
 
+サーバを持たず、ブラウザだけで動くプロダクト（`public`）は、次の点が違う（例: トラパの `trapa-manager` と `trapa-admin`）。
+
+- トークンはブラウザのメモリだけに持ち、`localStorage` などに保存しない。ページを開き直したら、Keycloak にログイン済みかを確かめ直す
+  （[keycloak-js](https://www.keycloak.org/securing-apps/javascript-adapter) の `check-sso`）
+- API には ID トークンを送る。API は毎回、署名・`iss`・`aud`・`exp` を検証し、独自のセッションを作らない
+- Back-Channel Logout は受け取れない。無効化は、手元のトークンが切れるまでの 5 分以内に効く
+
 トークンの有効期限は AUTH-8 のとおり（アクセストークン 5 分、SSO セッションは操作がなければ 1 日、最長 1 日）。
 
 ## テスト

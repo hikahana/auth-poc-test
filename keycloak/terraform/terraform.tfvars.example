@@ -38,6 +38,24 @@ clients = {
     redirect_uris             = ["https://finansu.example.org/auth/oidc/callback"]
     post_logout_redirect_uris = ["https://finansu.example.org/"]
   }
+  # Browser-only: no secret. web_origins lets the page call the token endpoint, and
+  # silent-check-sso.html is where keycloak-js learns whether the person is already logged in.
+  "trapa-manager" = {
+    name                      = "Tracking-Parking 駐車場管理者"
+    type                      = "public"
+    redirect_uris             = ["https://trapa-manager.example.org/", "https://trapa-manager.example.org/silent-check-sso.html"]
+    post_logout_redirect_uris = ["https://trapa-manager.example.org/"]
+    web_origins               = ["https://trapa-manager.example.org"]
+    home_url                  = "https://trapa-manager.example.org/"
+  }
+  "trapa-admin" = {
+    name                      = "Tracking-Parking 管理コンソール"
+    type                      = "public"
+    redirect_uris             = ["https://trapa-admin.example.org/", "https://trapa-admin.example.org/silent-check-sso.html"]
+    post_logout_redirect_uris = ["https://trapa-admin.example.org/"]
+    web_origins               = ["https://trapa-admin.example.org"]
+    home_url                  = "https://trapa-admin.example.org/"
+  }
 }
 
 # Keycloak's administrators (master realm). Each logs in with a password and TOTP (README).
