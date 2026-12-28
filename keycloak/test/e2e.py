@@ -20,6 +20,7 @@ import json
 import re
 import os
 import secrets
+import shlex
 import subprocess
 import sys
 import threading
@@ -27,6 +28,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 
 KC = os.environ.get("E2E_KC_URL", "http://localhost:18080").rstrip("/")
@@ -491,7 +493,10 @@ def run():
 
     master_realm(admin)
     bulk_disable(admin, secret)
+    finish()
 
+
+def finish():
     print()
     if FAILURES:
         print(f"{len(FAILURES)} check(s) failed")
@@ -606,6 +611,186 @@ def bulk_disable(admin, secret):
     admin.call("PUT", f"/{REALM}/users/{hanako['id']}", body={"enabled": True})
 
 
+# --- Two nodes behind Caddy (test/e2e.sh --ha) -------------------------------------------------
+
+# Each node on its own port (test/compose.e2e-ha.yaml). KC (18080) is Caddy in front of both.
+NODES = {"keycloak": "http://localhost:18081", "keycloak-2": "http://localhost:18082"}
+
+
+def compose(*args):
+    """docker compose on the E2E stack (test/e2e.sh passes the command in E2E_COMPOSE)."""
+    r = subprocess.run(shlex.split(os.environ["E2E_COMPOSE"]) + list(args), capture_output=True, text=True,
+                       encoding="utf-8", timeout=300)
+    assert r.returncode == 0, f"docker compose {' '.join(args)}: {r.stderr.strip()}"
+    return r.stdout
+
+
+def management(service, path):
+    """GET on a node's management port (9000), from inside its container; None if it does not answer."""
+    request = f"GET {path} HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n"
+    try:
+        return compose("exec", "-T", service, "timeout", "5", "bash", "-c",
+                       f"exec 3<>/dev/tcp/127.0.0.1/9000 && printf '{request}' >&3 && cat <&3")
+    except (AssertionError, subprocess.TimeoutExpired):
+        return None
+
+
+def node_state(service):
+    """(readiness, cluster size) as the node reports them. Caddy sends requests only to "UP" nodes."""
+    ready = re.search(r'"status"\s*:\s*"(UP|DOWN)"', management(service, "/health/ready") or "")
+    size = re.search(r"^vendor_cluster_size\{[^}]*\} ([0-9.]+)\s*$", management(service, "/metrics") or "", re.M)
+    return (ready.group(1) if ready else None), (int(float(size.group(1))) if size else None)
+
+
+def wait_for(predicate, limit):
+    """Seconds until predicate() holds, or None if it does not within limit seconds."""
+    start = time.monotonic()
+    while time.monotonic() - start < limit:
+        try:
+            if predicate():
+                return time.monotonic() - start
+        except OSError:  # refused, reset or timed out while a node is down
+            pass
+        time.sleep(0.5)
+    return None
+
+
+def both_nodes_up():
+    return all(node_state(n) == ("UP", 2) for n in NODES)
+
+
+def refresh_at(base, refresh_token, secret):
+    """A refresh at one node, or through Caddy for base=KC."""
+    return http_json("POST", f"{base}/realms/{REALM}/protocol/openid-connect/token", form={
+        "grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": CONFIDENTIAL,
+        "client_secret": secret})
+
+
+def ha():
+    admin = Admin()
+    secret = os.environ["E2E_CONFIDENTIAL_SECRET"]
+    n1, n2 = NODES["keycloak"], NODES["keycloak-2"]
+
+    section("Two nodes (issue #8): one cluster behind Caddy")
+    check("both nodes are ready and in one cluster of 2", wait_for(both_nodes_up, 180) is not None,
+          {n: node_state(n) for n in NODES})
+    browser = Browser()
+    r = login("taro", CONFIDENTIAL, CONFIDENTIAL_REDIRECT, browser=browser)
+    status, tokens, _ = exchange(CONFIDENTIAL, CONFIDENTIAL_REDIRECT, r.code, r.verifier, secret)
+    assert status == 200, f"login through Caddy: {status} {tokens}"
+    for name, base in NODES.items():
+        status, body, _ = refresh_at(base, tokens["refresh_token"], secret)
+        check(f"{name} refreshes that session by itself (the nodes share sessions)", status == 200, f"{status} {body}")
+
+    # What is changed on one node holds on the other at once: Terraform and the admin console may
+    # reach either node, and a disabled person must be locked out everywhere.
+    token = admin.token()
+    status, realm, _ = http_json("GET", f"{n2}/admin/realms/{REALM}", token=token)  # now in node 2's cache
+    original = realm["displayName"]
+    http_json("PUT", f"{n1}/admin/realms/{REALM}", token=token, body={"displayName": original + " (HA)"})
+    status, realm, _ = http_json("GET", f"{n2}/admin/realms/{REALM}", token=token)
+    check("a realm change made on one node is seen on the other at once", realm.get("displayName") == original + " (HA)",
+          realm.get("displayName"))
+    http_json("PUT", f"{n1}/admin/realms/{REALM}", token=token, body={"displayName": original})
+    other = login_ok("hanako", secret=secret)
+    hanako = admin.user_by_email(GOOGLE_USERS["hanako"][0])
+    refresh_at(n2, other["refresh_token"], secret)  # the user and the session are now cached on node 2
+    http_json("PUT", f"{n1}/admin/realms/{REALM}/users/{hanako['id']}", token=token, body={"enabled": False})
+    status, body, _ = refresh_at(n2, other["refresh_token"], secret)
+    check("a person disabled on one node is refused on the other at once",
+          status == 400 and body.get("error") == "invalid_grant", f"{status} {body}")
+    http_json("PUT", f"{n1}/admin/realms/{REALM}/users/{hanako['id']}", token=token, body={"enabled": True})
+
+    def still_served(what, limit):
+        """Right after a node went away: the session, single sign-on and a new login all work again
+        through Caddy within limit seconds. A request that gets no answer is given up after 30 s
+        (Caddy itself gives up on a silent node after 20 s) and tried again."""
+        start = time.monotonic()
+        sso = {}
+
+        def refreshed():
+            return refresh_at(KC, tokens["refresh_token"], secret)[0] == 200
+
+        def signed_on():
+            sso["result"] = login(None, PUBLIC, PUBLIC_REDIRECT, browser=browser)
+            return sso["result"].code is not None
+
+        def logged_in():
+            r = login("hanako", CONFIDENTIAL, CONFIDENTIAL_REDIRECT)
+            return r.code is not None and exchange(CONFIDENTIAL, CONFIDENTIAL_REDIRECT, r.code, r.verifier, secret)[0] == 200
+
+        within = "at once" if limit <= 2 else f"within {limit} s"
+        for name, works in [("the session refreshes through Caddy", refreshed),
+                            ("the same browser signs in to another client (single sign-on)", signed_on),
+                            ("a new login with Google works", logged_in)]:
+            took = wait_for(works, max(0.0, limit - (time.monotonic() - start)))
+            after = time.monotonic() - start
+            check(f"{what}: {name} {within}", took is not None and after <= limit, f"not after {after:.1f} s")
+            if took is not None:
+                print(f"        (after {after:.1f} s)")
+        r = sso.get("result")
+        check(f"{what}: and single sign-on did not ask Google again",
+              r is not None and r.code is not None and not any(f"/realms/{MOCK_REALM}/" in h for h in r.hops))
+
+    def back(service, how="start"):
+        compose(how, service)
+        took = wait_for(both_nodes_up, 180)
+        check(f"{service} comes back and the two form one cluster again", took is not None, {n: node_state(n) for n in NODES})
+
+    # A restarted node is the youngest, so from the crash on, each failure hits the oldest node, the
+    # coordinator: the case that kept the other node out for up to a minute before 26.8.4
+    # (keycloak/keycloak#55236).
+    section("One node stopped (maintenance, an update): nothing is noticed")
+    compose("stop", "keycloak-2")
+    still_served("keycloak-2 stopped", 2)
+    back("keycloak-2")
+
+    section("One node killed (a crash)")
+    compose("kill", "keycloak")
+    still_served("keycloak killed", 10)
+    back("keycloak")
+
+    # Each session is held by one of the nodes. The other node serves its own sessions at once; new
+    # logins, and the sessions the silent node holds (about half), wait until the cluster drops that
+    # node (JGroups FD_ALL3, 40 s by default, then about 5 s more: some 45 s in all).
+    section("One node frozen (hangs without closing its connections, as a lost machine)")
+    sessions = [login_ok("taro", secret=secret)["refresh_token"] for _ in range(12)]
+
+    def refreshes(token):
+        """(status, seconds) of each refresh of one session through Caddy, from 5 s after the freeze
+        (Caddy has noticed by then) until the cluster is about to drop the node."""
+        time.sleep(5)
+        results = []
+        while time.monotonic() - frozen < 35:
+            start = time.monotonic()
+            try:
+                status = refresh_at(KC, token, secret)[0]
+            except OSError:
+                status = None
+            results.append((status, round(time.monotonic() - start, 1)))
+            time.sleep(1)
+        return results
+
+    compose("pause", "keycloak-2")
+    frozen = time.monotonic()
+    with ThreadPoolExecutor(len(sessions)) as pool:
+        running = [pool.submit(refreshes, token) for token in sessions]
+        still_served("keycloak-2 frozen", 90)
+    # The requests that wait must not make Caddy give up on the node that is fine.
+    held = [r for r in (f.result() for f in running) if r[0][0] == 200 and r[0][1] < 2]
+    check("keycloak-2 frozen: the sessions the other node holds refresh at once all along",
+          held and all(status == 200 and took < 2 for r in held for status, took in r), held)
+    print(f"        ({len(held)} of {len(sessions)} sessions)")
+    compose("kill", "keycloak-2")  # works on a paused container, which never wakes up in between
+    back("keycloak-2")
+
+    section("After all of that")
+    for name, base in NODES.items():
+        status, body, _ = refresh_at(base, tokens["refresh_token"], secret)
+        check(f"the first session still refreshes on {name}", status == 200, f"{status} {body}")
+    finish()
+
+
 def setup_mock():
     """(Re)creates the mock Google realm with the people in GOOGLE_USERS."""
     admin = Admin()
@@ -626,4 +811,4 @@ def setup_mock():
 
 
 if __name__ == "__main__":
-    {"setup-mock": setup_mock, "run": run}[sys.argv[1]]()
+    {"setup-mock": setup_mock, "run": run, "ha": ha}[sys.argv[1]]()

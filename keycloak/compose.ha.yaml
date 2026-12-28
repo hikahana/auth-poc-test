@@ -1,0 +1,24 @@
+# Two Keycloak nodes on this host, one database, Caddy in front (issue #8, on one machine).
+#   docker compose -f compose.yaml -f compose.https.yaml -f compose.ha.yaml up -d
+# The nodes form one cluster by themselves: Keycloak 26 finds the other nodes through the
+# database (the default "jdbc-ping" stack) and talks to them inside the compose network, on ports
+# 7800 (data) and 57800 (failure detection). Every node serves every session, so either one can
+# stop. Caddy sends requests only to the nodes that are ready (caddy/keycloak.caddy).
+#
+# This survives a Keycloak restart or crash, not the loss of the machine or of the database:
+# for that, run the nodes on separate machines (README, "冗長化するとき").
+services:
+  keycloak-2:
+    extends:
+      file: compose.yaml
+      service: keycloak
+    environment:
+      # As compose.https.yaml sets for the first node: extends copies compose.yaml only.
+      KC_PROXY_HEADERS: xforwarded
+    ports: !override
+      # Like the first node, reachable from this host only (Terraform can use either).
+      - ${KC_HTTP_BIND_2:-127.0.0.1:8081}:8080
+
+  caddy:
+    environment:
+      KEYCLOAK_PROXY: two-nodes # in caddy/keycloak.caddy

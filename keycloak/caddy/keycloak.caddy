@@ -1,0 +1,35 @@
+# How Caddy reaches Keycloak. Caddyfile uses one-node, unless compose.ha.yaml sets KEYCLOAK_PROXY
+# to two-nodes.
+
+(one-node) {
+	reverse_proxy keycloak:8080
+}
+
+(two-nodes) {
+	reverse_proxy {$KEYCLOAK_UPSTREAMS:keycloak:8080 keycloak-2:8080} {
+		# A browser stays on one node while that node is up. Not needed for correctness (every
+		# node can serve every session); it only saves the nodes looking things up from each other.
+		lb_policy cookie nutmeg_lb
+
+		# Only nodes that report ready get requests: the health endpoint is on Keycloak's
+		# management port (KC_HEALTH_ENABLED in the Dockerfile), which is not exposed outside.
+		# A node that has gone is noticed within 4 s; a request that cannot reach it is tried
+		# again until then.
+		health_uri /health/ready
+		health_port 9000
+		health_interval 2s
+		health_timeout 2s
+
+		# A node that takes a request and never answers (frozen, or its machine lost) is given up
+		# after 20 s; a GET is then tried on another node, other requests get 504. Not sooner:
+		# while one node hangs, the other waits for it for 15 s before it answers with an error.
+		transport http {
+			response_header_timeout 20s
+		}
+		lb_try_duration 25s
+		lb_try_interval 250ms
+
+		# No passive check (fail_duration): one slow answer would take a node that is fine out for
+		# everybody.
+	}
+}

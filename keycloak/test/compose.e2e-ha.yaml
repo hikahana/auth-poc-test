@@ -1,0 +1,33 @@
+# E2E of the two-node setup (test/e2e.sh --ha), on top of compose.yaml, compose.ha.yaml and
+# test/compose.e2e.yaml. Caddy takes port 18080 and spreads the requests over both nodes, as in
+# production (caddy/keycloak.caddy). Each node is also reachable on its own port (18081, 18082),
+# so that the test can ask one node in particular.
+services:
+  keycloak:
+    environment:
+      KC_PROXY_HEADERS: xforwarded
+    ports: !override
+      - 127.0.0.1:18081:18080
+
+  keycloak-2:
+    environment:
+      KC_HTTP_PORT: "18080"
+    ports: !override
+      - 127.0.0.1:18082:18080
+    extra_hosts:
+      - host.docker.internal:host-gateway
+
+  caddy:
+    image: caddy:2.11.7
+    depends_on:
+      keycloak:
+        condition: service_healthy
+      keycloak-2:
+        condition: service_healthy
+    environment:
+      KEYCLOAK_UPSTREAMS: keycloak:18080 keycloak-2:18080
+    ports:
+      - 127.0.0.1:18080:18080
+    volumes:
+      - ./test/Caddyfile.e2e:/etc/caddy/Caddyfile:ro
+      - ./caddy/keycloak.caddy:/etc/caddy/keycloak.caddy:ro

@@ -2,6 +2,9 @@
 # from the internet under AUTH_DOMAIN. If the on-prem server is not reachable, mount a
 # certificate and add inside the site block:  tls /certs/fullchain.pem /certs/privkey.pem
 
+# How Keycloak is reached, one node or two: keycloak.caddy.
+import keycloak.caddy
+
 {$AUTH_DOMAIN} {
 	# Administrators' networks only (spec §8): the admin console and admin REST API, and the
 	# master realm they sign in to (otherwise anyone could try admin passwords).
@@ -10,7 +13,7 @@
 		remote_ip {$ADMIN_ALLOWED_CIDRS}
 	}
 	handle @admin {
-		reverse_proxy keycloak:8080
+		import {$KEYCLOAK_PROXY:one-node}
 	}
 
 	@master path /admin /admin/* /realms/master /realms/master/*
@@ -23,7 +26,7 @@
 	# that Caddy and Keycloak might read differently, is reachable from outside.
 	@public path /realms/nutfes /realms/nutfes/* /resources/*
 	handle @public {
-		reverse_proxy keycloak:8080
+		import {$KEYCLOAK_PROXY:one-node}
 	}
 
 	handle {

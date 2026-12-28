@@ -13,7 +13,8 @@ MVP では `….nutfes@gmail.com`（実行委員）だけが入れる。参加�
 keycloak/
 ├── compose.yaml          Keycloak + PostgreSQL（1 台構成）
 ├── compose.https.yaml    本番用の追加分: Caddy で HTTPS
-├── caddy/Caddyfile
+├── compose.ha.yaml       冗長化の追加分: Keycloak を 2 台にし、Caddy で振り分ける
+├── caddy/                Caddyfile と、Keycloak への振り分け（keycloak.caddy）
 ├── Dockerfile            Keycloak に extensions/ を組み込んでビルド
 ├── extensions/           Keycloak の拡張（Java）
 │   ├── email/            AUTH-2: アドレスの判定（Authenticator）
@@ -83,7 +84,7 @@ keycloak/
 | 管理者のアカウント | Terraform の `admins`（master realm のパスワードと TOTP のユーザー）。Google でのログインにするかは未決 | 決まったら master realm に Identity Provider を足す |
 | 最初に接続するプロダクト | `terraform.tfvars.example` に例だけ | `terraform.tfvars` の `clients` に追加する |
 | 一般ユーザー（参加団体など） | 入れない（実行委員だけ） | [#7](https://github.com/hikahana/auth-poc-test/issues/7)。実行委員かどうかをロールで分け、一般ユーザーを入れてよい client を決める |
-| 冗長化 | しない。1 台（Keycloak 1 つ + PostgreSQL 1 つ）。止まったら復旧するまでログインできない（ログイン済みの人はプロダクトのセッションが続く間は使える） | [#8](https://github.com/hikahana/auth-poc-test/issues/8)。下の「冗長化するとき」 |
+| 冗長化 | 既定は 1 台（Keycloak 1 つ + PostgreSQL 1 つ）。止まると、新しいログインもトークンの更新もできない（手引きどおりのプロダクトは、アクセストークンが切れる 5 分以内に 503 になり、Keycloak が戻ればそのまま続く）。Keycloak は `compose.ha.yaml` で 2 台にできる | [#8](https://github.com/hikahana/auth-poc-test/issues/8)。DB とサーバの冗長化は、サーバを何台用意できるか次第。下の「冗長化するとき」 |
 
 ## ローカルで動かす
 
@@ -190,16 +191,40 @@ master realm の設定も Terraform で決める。
 
 ### 冗長化するとき
 
-今は 1 台で、守っているのはバックアップ（DB を戻せば元に戻る）だけ。冗長化するなら、次の順で足す。
+既定は 1 台で、守っているのはバックアップ（DB を戻せば元に戻る）だけ。Keycloak は `compose.ha.yaml` で 2 台にできる
+（手順は[手順書](docs/production-runbook.md)の「Keycloak を 2 台にする」）。
+
+- 同じ DB を見る 2 台は、DB を通してお互いを見つけ、自動で 1 つのクラスタになる（Keycloak 26 の既定の `jdbc-ping`）。
+  セッションはどちらの台でも扱え、片方で変えた設定や無効化は、もう片方にもすぐ効く
+- Caddy は、準備のできた（`/health/ready` が UP の）台にだけ振り分ける。届かない台に送ったリクエストはもう 1 台でやり直し、
+  返事をしない台は 20 秒で見切る（`caddy/keycloak.caddy` の `two-nodes`。1 台のときは今までどおり送るだけの `one-node`）
+
+1 台が使えなくなってから、もう 1 台だけで元どおりに使えるまでの時間（`test/e2e.sh --ha`、手元と CI での値）:
+
+| 1 台が | セッションの更新 | SSO・新しいログイン |
+|---|---|---|
+| 止まる（再起動・設定の反映） | すぐ | すぐ |
+| 落ちる（クラッシュ） | 2 秒ほど | 2〜5 秒 |
+| 固まる（返事をしない。マシンが消えたときに近い） | 半分ほどはすぐ、残りは 50 秒ほど（※） | 50 秒ほど |
+
+※ セッションの情報は、2 台が半分ほどずつ分けて持っている。固まった台が持っていた分は、その台がクラスタから外れるまで更新できず、
+500 か 504 が返る。手引きどおりのプロダクトは、その間 503 を返し、外れたあとは同じセッションで続く（ログアウトにはならない）
+
+- 固まった台は、Keycloak（JGroups）が 40 秒返事がないのを見てクラスタから外す。外すまで、新しいログインと SSO は通らない。
+  この 40 秒を変えるオプションは Keycloak にない
+- Keycloak 26.8.2 では、古いほうの台（coordinator）が落ちると、残った台が「クラスタが分断された」と判定し、最長 1 分ほど
+  `/health/ready` を DOWN にしていた（どちらの台にも振り分けられなくなる。keycloak/keycloak#55236）。26.8.4 で直ったので、
+  26.8.4 より前に戻さない
+
+1 台のサーバの中の 2 台なので、効くのは Keycloak の再起動・設定の反映・クラッシュまで。マシンや DB の故障には効かない。
+Keycloak の版を上げるときは、版の違う台を混ぜないよう 2 台を一度に作り直すので、その間は止まる。
+それに耐えるには、次を足す。どこまでやるかは、サーバを何台用意できるか（インフラの担当との相談）で決まる。
 
 1. **PostgreSQL**: 管理された DB か、ストリーミングレプリケーションで 2 台にする。`KC_DB_URL` を向け先にするだけで、Keycloak の側は変わらない
-2. **Keycloak**: 同じ DB を見る Keycloak を 2 台以上にし、前にロードバランサを置く。Keycloak 26 は、同じ DB を見るもの同士が
-   自動でクラスタになる（セッションは Infinispan で共有。台どうしが 7800 番で通信できる必要がある）。`KC_HOSTNAME` は全台同じにする
-3. **サーバ**: 上の 2 つを別のマシンに分けて、はじめてマシンの故障に耐えられる
-
-1 台のサーバの中で Keycloak を 2 つ並べても、Keycloak の再起動中に止まらないだけで、マシンの故障には効かない。
-どこまでやるかは、サーバを何台用意できるか（インフラの担当との相談）で決まる。このリポジトリで用意するのは
-compose・Caddyfile の設定と、その形での E2E まで。
+2. **Keycloak を別のマシンに**: マシンごとに 1 台ずつ置き、前のロードバランサの振り分け先に並べる
+   （Caddy なら `KEYCLOAK_PROXY=two-nodes` と `KEYCLOAK_UPSTREAMS`）。
+   台どうしが 7800 番（データ）と 57800 番（故障の検知）で直接届く必要がある。`KC_HOSTNAME` は全台同じにする。
+   この形はまだ試していない（E2E は 1 台のマシンの中だけ）
 
 ### バックアップ
 
@@ -256,7 +281,7 @@ python3 -I scripts/disable-users.py --registered-before 2026-04-01 --yes # こ�
 - ID トークンの署名・`iss`・`aud`・`exp` を検証する
 - ローカルのユーザーとは `iss` と `sub` の組で紐付ける。メールアドレスはキーにしない。管理画面とユーザー画面で同じ人は同じ行になる
 - **セッションは Keycloak に従わせる（AUTH-8）**: トークンはサーバ側に持ち、プロダクトのセッションには独自の期限を付けない。
-  アクセストークンが切れたら refresh token で更新し、`invalid_grant` で拒否されたらセッションを終える。Keycloak に届かないだけなら終えない
+  アクセストークンが切れたら refresh token で更新し、`invalid_grant` で拒否されたらセッションを終える。Keycloak に届かない、または 5xx が返るだけなら終えない
 - ログインのあとは、ログインを求めたページに戻す。戻り先はアプリの中のパスに限る
 - 形の例は [examples/gm2-mock](examples/gm2-mock/README.md)
 - 役職・権限は HR から受け取る。このトークンには入っていない
@@ -276,6 +301,7 @@ docker build --target extensions .
 # E2E: 独立したスタック（:18080、新しい DB）を立て、Terraform を適用して、上の表の項目を確かめる
 test/e2e.sh          # 終わってもスタックを残す（http://localhost:18080 で中を見られる）
 test/e2e.sh --down   # 終わったら消す
+test/e2e.sh --ha     # Keycloak 2 台 + Caddy で同じことを確かめ、1 台を止める・落とす・固める（下の「冗長化するとき」）
 ```
 
 E2E では、Google の代わりに同じ Keycloak の中に `mock-google` という realm を作り、Terraform の `mock_upstream` で

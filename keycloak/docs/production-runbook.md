@@ -234,6 +234,41 @@ python3 -I scripts/disable-users.py --year 22 --yes
 
 戻すときは、前のバージョンに戻してビルドし、2. のダンプをリストアする（DB のマイグレーションは戻らないため）。
 
+### Keycloak を 2 台にする（冗長化）
+
+Keycloak の再起動やクラッシュでログインが止まらないようにする。マシンや DB の故障には効かない（README の「冗長化するとき」）。
+メモリは Keycloak 1 台ぶん増える（手元では、何もしていないときに 1 台 600 MB ほど）。
+
+1. 2 台目（`keycloak-2`）を足して起動する。Caddy が両方に振り分けるようになる
+
+   ```bash
+   docker compose -f compose.yaml -f compose.https.yaml -f compose.ha.yaml up -d --wait
+   ```
+
+   これ以降の `docker compose` には、この 3 つの `-f` を付ける（付けないと 2 台目が見えない）
+2. 2 台が 1 つのクラスタになったことを確かめる。最後の行が `(2)` で終わる
+
+   ```bash
+   docker compose -f compose.yaml -f compose.https.yaml -f compose.ha.yaml logs keycloak keycloak-2 | grep ISPN000094 | tail -1
+   ```
+
+3. 7. のログインができることを確かめる
+
+運用で変わること:
+
+- 再起動と設定（`.env`）の反映は 1 台ずつ行う。1 台目が `healthy` に戻ってから 2 台目に進めば止まらない
+
+  ```bash
+  docker compose -f compose.yaml -f compose.https.yaml -f compose.ha.yaml up -d --no-deps --force-recreate keycloak
+  docker compose -f compose.yaml -f compose.https.yaml -f compose.ha.yaml ps   # keycloak が healthy になるまで待つ
+  docker compose -f compose.yaml -f compose.https.yaml -f compose.ha.yaml up -d --no-deps --force-recreate keycloak-2
+  ```
+
+- Keycloak の版を上げるときは、版の違う台を混ぜない。「Keycloak を上げる」の 3. を 3 つの `-f` で行う
+  （2 台が一度に作り直され、その間は止まる）
+- Terraform は今までどおり 1 台目（`http://localhost:8080`）につなぐ。1 台目を止めている間は 2 台目（`http://localhost:8081`）につなぐ
+- リストアでは 2 台とも止める（`scripts/backup.sh` の先頭）
+
 ## チェックリスト
 
 - [ ] ドメインが決まり、DNS がサーバを向いている
@@ -246,5 +281,6 @@ python3 -I scripts/disable-users.py --year 22 --yes
 - [ ] 実行委員のアカウントで入れ、それ以外の Gmail が拒否される
 - [ ] state の置き場所を決めた（決まるまではサーバのローカルで、権限を絞っている）
 - [ ] バックアップが cron で動き、別のマシンにコピーされている
+- [ ] （Keycloak を 2 台にしたなら）2 台が 1 つのクラスタになっていて、1 台ずつ作り直してもログインが止まらない
 - [ ] リストアを 1 回試し、署名鍵（`kid`）が戻った
 - [ ] プロダクトに issuer・client ID・secret と「プロダクト側でやること」を渡した
