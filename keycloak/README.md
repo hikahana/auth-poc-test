@@ -1,7 +1,7 @@
 # NUTMEG 共通認証基盤（Keycloak）
 
 「NUTMEG 共通認証基盤 仕様書（MVP）版 0.2」の実装。実行委員が Google アカウントでログインできる OIDC の IdP を、
-Keycloak 26.8.2 + PostgreSQL 17 で提供する。設定は Terraform（`keycloak/keycloak` provider 5.10.0）で管理する。
+Keycloak 26.8.4 + PostgreSQL 17 で提供する。設定は Terraform（`keycloak/keycloak` provider 5.10.0）で管理する。
 
 realm は `nutfes` の 1 つだけ。各プロダクトの画面（管理画面・ユーザー画面）は、この realm の client として登録する。
 1 人の Google アカウントは 1 つの Keycloak アカウント（1 つの `sub`）になり、どの画面から入っても同じ人として扱われる。

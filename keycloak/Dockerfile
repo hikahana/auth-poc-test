@@ -1,6 +1,6 @@
 # Keycloak with the NUTFes extensions (extensions/), built once so the server starts optimized.
 # Bump KEYCLOAK_VERSION together with keycloak.version in extensions/pom.xml.
-ARG KEYCLOAK_VERSION=26.8.2
+ARG KEYCLOAK_VERSION=26.8.4
 
 FROM maven:3.9.11-eclipse-temurin-21 AS extensions
 WORKDIR /src

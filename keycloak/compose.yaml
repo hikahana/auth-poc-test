@@ -20,7 +20,7 @@ services:
 
   keycloak:
     build: .
-    image: nutmeg-auth-keycloak:26.8.2
+    image: nutmeg-auth-keycloak:26.8.4
     restart: unless-stopped
     depends_on:
       postgres:
