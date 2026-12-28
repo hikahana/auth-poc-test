@@ -18,8 +18,6 @@ services:
     environment:
       AUTH_DOMAIN: ${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}
       ADMIN_ALLOWED_CIDRS: ${ADMIN_ALLOWED_CIDRS:-127.0.0.1/32}
-      # One node by default; compose.ha.yaml lists both.
-      KEYCLOAK_UPSTREAMS: keycloak:8080
     ports:
       - "80:80"
       - "443:443"

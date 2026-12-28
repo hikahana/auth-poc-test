@@ -2,7 +2,7 @@
 # from the internet under AUTH_DOMAIN. If the on-prem server is not reachable, mount a
 # certificate and add inside the site block:  tls /certs/fullchain.pem /certs/privkey.pem
 
-# The Keycloak node(s) to send requests to, and how: keycloak.caddy.
+# How Keycloak is reached, one node or two: keycloak.caddy.
 import keycloak.caddy
 
 {$AUTH_DOMAIN} {
@@ -13,7 +13,7 @@ import keycloak.caddy
 		remote_ip {$ADMIN_ALLOWED_CIDRS}
 	}
 	handle @admin {
-		import keycloak
+		import {$KEYCLOAK_PROXY:one-node}
 	}
 
 	@master path /admin /admin/* /realms/master /realms/master/*
@@ -26,7 +26,7 @@ import keycloak.caddy
 	# that Caddy and Keycloak might read differently, is reachable from outside.
 	@public path /realms/nutfes /realms/nutfes/* /resources/*
 	handle @public {
-		import keycloak
+		import {$KEYCLOAK_PROXY:one-node}
 	}
 
 	handle {

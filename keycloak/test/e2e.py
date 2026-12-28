@@ -28,6 +28,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 
 KC = os.environ.get("E2E_KC_URL", "http://localhost:18080").rstrip("/")
@@ -97,10 +98,9 @@ class Response:
 class Browser:
     """One user agent with its own cookies; never follows redirects by itself."""
 
-    def __init__(self, timeout=30):
+    def __init__(self):
         jar = http.cookiejar.CookieJar(policy=_LocalhostCookiePolicy())
         self.opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPCookieProcessor(jar))
-        self.timeout = timeout
 
     def request(self, method, url, form=None, headers=None):
         data = urllib.parse.urlencode(form).encode() if form is not None else None
@@ -108,13 +108,13 @@ class Browser:
         if data is not None:
             req.add_header("Content-Type", "application/x-www-form-urlencoded")
         try:
-            with self.opener.open(req, timeout=self.timeout) as r:
+            with self.opener.open(req, timeout=30) as r:
                 return Response(r.status, r.headers, r.read().decode("utf-8", "replace"))
         except urllib.error.HTTPError as e:
             return Response(e.code, e.headers, e.read().decode("utf-8", "replace"))
 
 
-def http_json(method, url, token=None, body=None, form=None, basic=None, timeout=30):
+def http_json(method, url, token=None, body=None, form=None, basic=None):
     headers = {}
     data = None
     if token:
@@ -129,7 +129,7 @@ def http_json(method, url, token=None, body=None, form=None, basic=None, timeout
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=30) as r:
             raw = r.read()
             return r.status, (json.loads(raw) if raw else None), r.headers
     except urllib.error.HTTPError as e:
@@ -659,9 +659,9 @@ def both_nodes_up():
     return all(node_state(n) == ("UP", 2) for n in NODES)
 
 
-def refresh_at(base, refresh_token, secret, timeout=30):
+def refresh_at(base, refresh_token, secret):
     """A refresh at one node, or through Caddy for base=KC."""
-    return http_json("POST", f"{base}/realms/{REALM}/protocol/openid-connect/token", timeout=timeout, form={
+    return http_json("POST", f"{base}/realms/{REALM}/protocol/openid-connect/token", form={
         "grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": CONFIDENTIAL,
         "client_secret": secret})
 
@@ -703,21 +703,20 @@ def ha():
 
     def still_served(what, limit):
         """Right after a node went away: the session, single sign-on and a new login all work again
-        through Caddy within limit seconds. A request that gets no answer is given up after 20 s
-        (Caddy itself gives up on a silent node after 10 s) and tried again."""
+        through Caddy within limit seconds. A request that gets no answer is given up after 30 s
+        (Caddy itself gives up on a silent node after 20 s) and tried again."""
         start = time.monotonic()
-        browser.timeout = 20
         sso = {}
 
         def refreshed():
-            return refresh_at(KC, tokens["refresh_token"], secret, timeout=20)[0] == 200
+            return refresh_at(KC, tokens["refresh_token"], secret)[0] == 200
 
         def signed_on():
             sso["result"] = login(None, PUBLIC, PUBLIC_REDIRECT, browser=browser)
             return sso["result"].code is not None
 
         def logged_in():
-            r = login("hanako", CONFIDENTIAL, CONFIDENTIAL_REDIRECT, browser=Browser(timeout=20))
+            r = login("hanako", CONFIDENTIAL, CONFIDENTIAL_REDIRECT)
             return r.code is not None and exchange(CONFIDENTIAL, CONFIDENTIAL_REDIRECT, r.code, r.verifier, secret)[0] == 200
 
         within = "at once" if limit <= 2 else f"within {limit} s"
@@ -732,7 +731,6 @@ def ha():
         r = sso.get("result")
         check(f"{what}: and single sign-on did not ask Google again",
               r is not None and r.code is not None and not any(f"/realms/{MOCK_REALM}/" in h for h in r.hops))
-        browser.timeout = 30
 
     def back(service, how="start"):
         compose(how, service)
@@ -752,11 +750,37 @@ def ha():
     still_served("keycloak killed", 10)
     back("keycloak")
 
-    # Sessions go on; new logins wait until the cluster drops the silent node (JGroups FD_ALL3, 40 s
-    # by default, then about 5 s more: some 45 s in all).
+    # Each session is held by one of the nodes. The other node serves its own sessions at once; new
+    # logins, and the sessions the silent node holds (about half), wait until the cluster drops that
+    # node (JGroups FD_ALL3, 40 s by default, then about 5 s more: some 45 s in all).
     section("One node frozen (hangs without closing its connections, as a lost machine)")
+    sessions = [login_ok("taro", secret=secret)["refresh_token"] for _ in range(12)]
+
+    def refreshes(token):
+        """(status, seconds) of each refresh of one session through Caddy, from 5 s after the freeze
+        (Caddy has noticed by then) until the cluster is about to drop the node."""
+        time.sleep(5)
+        results = []
+        while time.monotonic() - frozen < 35:
+            start = time.monotonic()
+            try:
+                status = refresh_at(KC, token, secret)[0]
+            except OSError:
+                status = None
+            results.append((status, round(time.monotonic() - start, 1)))
+            time.sleep(1)
+        return results
+
     compose("pause", "keycloak-2")
-    still_served("keycloak-2 frozen", 90)
+    frozen = time.monotonic()
+    with ThreadPoolExecutor(len(sessions)) as pool:
+        running = [pool.submit(refreshes, token) for token in sessions]
+        still_served("keycloak-2 frozen", 90)
+    # The requests that wait must not make Caddy give up on the node that is fine.
+    held = [r for r in (f.result() for f in running) if r[0][0] == 200 and r[0][1] < 2]
+    check("keycloak-2 frozen: the sessions the other node holds refresh at once all along",
+          held and all(status == 200 and took < 2 for r in held for status, took in r), held)
+    print(f"        ({len(held)} of {len(sessions)} sessions)")
     compose("kill", "keycloak-2")  # works on a paused container, which never wakes up in between
     back("keycloak-2")
 

@@ -21,4 +21,4 @@ services:
 
   caddy:
     environment:
-      KEYCLOAK_UPSTREAMS: keycloak:8080 keycloak-2:8080
+      KEYCLOAK_PROXY: two-nodes # in caddy/keycloak.caddy

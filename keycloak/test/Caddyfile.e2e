@@ -3,5 +3,5 @@
 import keycloak.caddy
 
 :18080 {
-	import keycloak
+	import two-nodes
 }
