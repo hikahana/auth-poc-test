@@ -121,9 +121,8 @@ type firebaseSigninRequest struct {
 	IDToken string `json:"id_token"`
 }
 
-// PostMailAuthFirebaseSignin takes the ID token in a JSON body rather than a
-// query parameter like the other mail_auth routes: it is a bearer credential
-// and must not end up in access logs.
+// PostMailAuthFirebaseSignin takes the ID token in a JSON body, not in a query
+// parameter: it is a bearer credential and must not end up in access logs.
 func (h *Handler) PostMailAuthFirebaseSignin(c echo.Context) error {
 	var req firebaseSigninRequest
 	if err := c.Bind(&req); err != nil || req.IDToken == "" {

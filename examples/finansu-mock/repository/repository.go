@@ -1,5 +1,5 @@
-// Package repository mirrors FinanSu's user / mail_auth / session repositories,
-// using placeholders instead of the real code's string-concatenated SQL.
+// Package repository mirrors FinanSu's user / mail_auth / session repositories.
+// Every value goes into the SQL through a placeholder.
 package repository
 
 import (
