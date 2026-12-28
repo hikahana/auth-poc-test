@@ -28,7 +28,7 @@ NUTFes の Web サービスの今の認証方式と、共通認証基盤（Keycl
 | FinanSu | メールアドレス＋パスワード | — | 中 | 既存ユーザーと紐付けて、ログイン画面を差し替える |
 | goods-go | メールアドレス＋パスワード（Supabase Auth） | 自動でリフレッシュ | 中 | Supabase Auth に Keycloak を追加する |
 | ホームページの CMS | メールアドレス＋パスワード（Payload） | 2 時間 | 中 | Payload の custom strategy を実装する |
-| SeeFT | — | — | 大 | — |
+| SeeFT | 学籍番号＋パスワード（マニュアルのページは Google ログイン） | —（マニュアルのページは 30 日） | 大 | Google ログインをアプリ全体に広げてから、Keycloak に差し替える |
 | GM2 user（参加団体） | メールアドレス＋パスワード | 3 日 | 大 | 一般ユーザー対応（[PR #9](https://github.com/hikahana/auth-poc-test/pull/9)）を待つ |
 
 「—」は載せていない項目。
@@ -171,7 +171,14 @@ NUTFes の Web サービスの今の認証方式と、共通認証基盤（Keycl
 
 ### SeeFT
 
-非公開リポジトリなので、認証方式は載せていない。
+- **リポジトリ**: [SeeFT](https://github.com/NUTFes/SeeFT)（非公開）
+- **認証方式**: 学籍番号とパスワード。マニュアルのページは Google ログインで、`users` テーブルに登録されたユーザーだけが閲覧できる
+- **権限**: `users.role_id`（1 user、2 admin、3 SeeFT Director、4 SeeFT Staff）
+- **セッション**: マニュアルのページは 30 日
+- **認証処理のコード**: アプリのログインは `api/lib/usecase/mail_auth_usecase.go`、マニュアルのページは
+  `api/lib/usecase/manual_usecase.go`
+- **移行**: 先に、マニュアルのページで使っている Google ログインをアプリ全体に広げる。そのあと、IdP を Google から Keycloak に
+  差し替える。既存ユーザーとの紐付けは、マニュアルのページと同じく `users.mail` のメールアドレスでできる
 
 ### GM2 user（参加団体）
 
