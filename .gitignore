@@ -1,4 +1,11 @@
+.env
+
+# 削除した Firebase 版が手元に残しているファイル。秘密鍵や DB を間違ってコミットしないため
 /auth-platform.db
 /service-account.json
-.env
 /web/firebase-config.js
+/examples/finansu-mock/finansu-mock.db
+/examples/gm2-mock/db/*.sqlite3
+/examples/gm2-mock/db/*.sqlite3-journal
+/examples/gm2-mock/log/
+/examples/gm2-mock/tmp/

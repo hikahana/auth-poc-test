@@ -3,7 +3,7 @@
 #   1. Keycloak + PostgreSQL (compose project nutmeg-auth-dev, http://localhost:8180)
 #   2. Terraform (workspace gm2-mock): the nutfes realm with the GM2 clients gm2-admin and gm2-user
 #   3. the GM2 mock (http://localhost:3100)
-# Google OAuth client (the one the Firebase PoC uses), from the repository's .env (git-ignored):
+# Google OAuth client, from the repository's .env (git-ignored):
 #   GOOGLE_OAUTH_CLIENT_ID=...       GOOGLE_OAUTH_CLIENT_SECRET=GOCSPX-...
 # or from the environment (GOOGLE_OAUTH_CLIENT_ID / GOOGLE_CLIENT_SECRET), which wins.
 #   examples/gm2-mock/dev-up.sh
