@@ -141,8 +141,8 @@ NUTFes の Web サービスの今の認証方式と、共通認証基盤（Keycl
 - **セッション**: 1 ユーザーに 1 つ。再ログインすると前のセッションは無効になる
 - **認証処理のコード**: `api/internals/usecase/mail_auth_usecase.go`
 - **移行**: ログイン画面を Keycloak に差し替える。コールバックでメールアドレスから既存ユーザーを検索して紐付け、今と同じ `session` を
-  発行すれば、その後の処理はそのまま使える見込み。同じ組み込み方を、Firebase 版 PoC の
-  [FinanSu モック](../../examples/finansu-mock/README.md)で確かめてある
+  発行すれば、その後の処理はそのまま使える見込み。同じ組み込み方を、以前の Firebase 版の
+  [FinanSu モック](https://github.com/hikahana/auth-poc-test/blob/bf690e2d47dcdd41c61ecc9b71d7e6e84812ee45/examples/finansu-mock/README.md)で確かめてある
 
 ### goods-go
 

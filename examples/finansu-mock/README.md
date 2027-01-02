@@ -12,7 +12,7 @@ FinanSu の**認証まわりだけ**を再現した Go API です。認証基盤
 
 - メールとパスワード（bcrypt）は `users` ではなく `mail_auth` テーブルにある
 - ログインすると10文字のランダムな `accessToken` を発行して `session` に保存する。セッションはユーザーごとに1つで、再ログインすると古いトークンは無効になる
-- APIの認証は `Access-Token` ヘッダ。ロールは `current_user` が返す `roleID` で分かる
+- APIの認証は `Access-Token` ヘッダ。ロールごとの権限判定はフロント側で `current_user` の `roleID` を見て行っている
 
 ## 仕組み
 
@@ -52,7 +52,7 @@ FinanSu の**認証まわりだけ**を再現した Go API です。認証基盤
 | 新規登録で名前か局が空 | 400 |
 | 認証基盤に接続できない | 502 |
 
-ID Tokenは、クエリパラメータではなくJSONボディで受け取ります。
+ID Tokenは、ほかの `mail_auth` 系ルートのようなクエリパラメータではなく、JSONボディで受け取ります。
 クエリに載せるとアクセスログ（Echoのloggerミドルウェア）に資格情報が残るためです。
 
 ## 起動
@@ -107,4 +107,6 @@ go test ./...
 - 200：返ってきた `accessToken` を既存ログインと同じ場所に保存する
 - 404（`registrationRequired`）：`SignUpView` からパスワード欄を除いた、メール固定の新規登録画面を出し、`/mail_auth/firebase_signup` に送る
 
-移植するコードは、このモックと同じくプレースホルダ（`?`）でSQLを組み立ててください。
+移植するコードは、このモックと同じくプレースホルダ（`?`）でSQLを組み立ててください。本物の
+`session_repository.go` と `mail_auth_repository.go` は、メールアドレスやアクセストークンを文字列連結で
+SQLに埋め込んでいるため、そこには乗らないようにします。
