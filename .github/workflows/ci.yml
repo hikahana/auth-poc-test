@@ -15,27 +15,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  go:
-    name: Go (${{ matrix.module }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        module: [".", "examples/finansu-mock"]
-    defaults:
-      run:
-        working-directory: ${{ matrix.module }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: ${{ matrix.module }}/go.mod
-          cache-dependency-path: ${{ matrix.module }}/go.sum
-      - run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "run gofmt"; exit 1; }
-      - run: go vet ./...
-      - run: go test ./...
-
   lint:
     name: Lint (shell, Terraform, Python)
     runs-on: ubuntu-24.04

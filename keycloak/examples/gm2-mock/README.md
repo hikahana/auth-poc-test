@@ -3,8 +3,6 @@
 Group Manager（GM2）が共通認証基盤（Keycloak）につなぐときの、ログインまわりだけを再現した Rails アプリ。
 仕様書（MVP）版 0.3 の §6（プロダクト側の要件）と AUTH-8（セッションの長さ）を、本物の Keycloak を相手に確かめるためのもの。
 
-リポジトリ直下の `examples/gm2-mock` は Firebase 版の PoC 用で、これとは別物。
-
 - Ruby 3.0.7 / Rails 6.1.3.1 は今の GM2 と同じ。devise・devise_token_auth は外した（パスワードも、GM2 独自のトークンも持たない）
 - OIDC は `openid_connect` gem（標準的な OIDC ライブラリ）を使う（`app/services/oidc_client.rb`）。本物の GM2 でもそのまま使える形にしてある
 - DB は SQLite（コンテナの中だけ。起動し直すと消える）
@@ -32,9 +30,11 @@ examples/gm2-mock/test.sh --keep   # 終わっても消さない
 
 **最初に一度だけ（Google Cloud コンソール）**
 
-1. 「API とサービス」>「認証情報」で、リポジトリ直下の `.env` の `GOOGLE_OAUTH_CLIENT_ID` と同じクライアントを開く
+1. 「API とサービス」>「認証情報」で、OAuth クライアント ID（ウェブ アプリケーション）を作る。リポジトリ直下の `.env` に
+   `GOOGLE_OAUTH_CLIENT_ID` がすでにあれば、新しく作らずにそのクライアントを開く
 2. 「承認済みのリダイレクト URI」に `http://localhost:8180/realms/nutfes/broker/google/endpoint` を追加する
-3. クライアントシークレット（`GOCSPX-…`）を、リポジトリ直下の `.env` に `GOOGLE_OAUTH_CLIENT_SECRET=` で書く（git の管理外）
+3. クライアント ID とクライアントシークレット（`GOCSPX-…`）を、リポジトリ直下の `.env` に `GOOGLE_OAUTH_CLIENT_ID=` と
+   `GOOGLE_OAUTH_CLIENT_SECRET=` で書く（git の管理外）
 4. OAuth 同意画面が「テスト中」なら、ログインに使うアカウントをテストユーザーに追加する
 
 **起動と停止**

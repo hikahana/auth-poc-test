@@ -7,8 +7,6 @@ realm は `nutfes` の 1 つだけ。各プロダクトの画面（管理画面�
 1 人の Google アカウントは 1 つの Keycloak アカウント（1 つの `sub`）になり、どの画面から入っても同じ人として扱われる。
 MVP では `….nutfes@gmail.com`（実行委員）だけが入れる。参加団体を入れるときは、実行委員かどうかをロールで分ける（次の段階）。
 
-リポジトリ直下の Go の実装（Firebase 版 PoC）とは独立している。名簿のルール（`….nutfes@gmail.com` だけを通す）は PoC と同じ。
-
 ```
 keycloak/
 ├── compose.yaml          Keycloak + PostgreSQL（1 台構成）
@@ -59,7 +57,7 @@ keycloak/
   正規表現で判定する部品がない。Identity Provider 側の「必須クレームの検証」は 1 つのクレームしか見られず、
   `email` と `email_verified` を同時には判定できない。Keycloak 26.8.2 の Google プロバイダは汎用の OIDC プロバイダの処理を
   そのまま使い、`email_verified` を受け取ったデータに入れているので、Authenticator からはそれを読んでいる
-- **AUTH-2 の正規表現**: 既定は PoC（`internal/whitelist.Eligible`）と同じで、`@gmail.com` の前が `.nutfes` で終わる
+- **AUTH-2 の正規表現**: 既定では、`@gmail.com` の前が `.nutfes` で終わる
   アドレスをすべて通す（`^[^@\s]+\.nutfes@gmail\.com$`、大文字・小文字は区別しない）。入学年度の 2 桁を必須にするなら、
   Terraform の `email_pattern` を `^\d{2}\.[^@\s]+\.nutfes@gmail\.com$` にする。2 回目以降のログインでも判定するので、
   厳しくすると既存のアカウントにも効く
@@ -232,7 +230,7 @@ redirect URI は本番・ステージングなど、使うものをすべて完�
 管理画面 > `nutfes` realm > ユーザー > 対象のユーザー > 「有効」を切る。その場で全セッションが消え、
 Back-Channel Logout を登録したプロダクトに通知が行く。
 
-**削除はしない。** 削除すると、次に Google でログインしたときにアカウントが作り直される（PoC と同じ理由）。
+**削除はしない。** 削除すると、次に Google でログインしたときにアカウントが作り直される。
 `….nutfes@gmail.com` は誰でも作れるので、初回ログインで作られたアカウントに心当たりのない人がいたら無効化する
 （管理画面のユーザー一覧に、作成日時と一緒に出る）。
 
