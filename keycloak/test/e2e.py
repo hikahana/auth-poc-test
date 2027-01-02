@@ -477,7 +477,9 @@ def run():
     t = login_ok("hanako", secret=secret)
     at, rt = jwt_claims(t["access_token"]), jwt_claims(t["refresh_token"])
     check("the access token lasts 5 minutes", at["exp"] - at["iat"] == ACCESS_TOKEN, at["exp"] - at["iat"])
-    check("the refresh token lasts as long as the SSO session (1 day)", rt["exp"] - rt["iat"] == SSO_IDLE, rt["exp"] - rt["iat"])
+    # It ends with the session, which began at the login, so it is short by the seconds since then.
+    check("the refresh token lasts as long as the SSO session (1 day)", 0 <= SSO_IDLE - (rt["exp"] - rt["iat"]) <= 5,
+          rt["exp"] - rt["iat"])
     status, body, _ = refresh(CONFIDENTIAL, t["refresh_token"], secret)
     check("a refresh within the session gives a new access token", status == 200 and "access_token" in body, f"{status} {body}")
 
