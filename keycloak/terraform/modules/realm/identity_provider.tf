@@ -2,6 +2,11 @@ locals {
   # Part of the redirect URI registered at Google; do not change.
   google_alias = "google"
   use_mock     = var.mock_upstream != null
+
+  # Google shows its account chooser on every login that reaches it. Otherwise a browser with one
+  # Google account is signed straight back in after a logout and can never switch to another.
+  # Someone with a Keycloak session does not get as far as Google, so single sign-on is unchanged.
+  google_extra_config = { prompt = "select_account" }
 }
 
 # Google as the only upstream IdP (AUTH-1). The address check happens in the flows (flows.tf),
@@ -17,9 +22,10 @@ resource "keycloak_oidc_google_identity_provider" "google" {
 
   default_scopes = "openid profile email"
   # Copy Google's email_verified to the account (AUTH-5), and refresh name/email on each login.
-  trust_email = true
-  sync_mode   = "FORCE"
-  store_token = false
+  trust_email  = true
+  sync_mode    = "FORCE"
+  store_token  = false
+  extra_config = local.google_extra_config
 
   first_broker_login_flow_alias = keycloak_authentication_flow.first_broker_login.alias
   post_broker_login_flow_alias  = keycloak_authentication_flow.post_broker_login.alias
@@ -58,6 +64,7 @@ resource "keycloak_oidc_identity_provider" "mock_upstream" {
   trust_email    = true
   sync_mode      = "FORCE"
   store_token    = false
+  extra_config   = local.google_extra_config
 
   first_broker_login_flow_alias = keycloak_authentication_flow.first_broker_login.alias
   post_broker_login_flow_alias  = keycloak_authentication_flow.post_broker_login.alias

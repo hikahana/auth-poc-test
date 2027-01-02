@@ -253,6 +253,8 @@ python3 -I scripts/disable-users.py --registered-before 2026-04-01 --yes # こ�
 - issuer は全画面で同じ（`<KC_HOSTNAME>/realms/nutfes`）。client は画面ごとに別
 - Discovery（`<issuer>/.well-known/openid-configuration`）からエンドポイントを取る
 - Authorization Code + PKCE（S256）でログインする。`scope` は `openid`（`email`・`profile` を付けてもよい）
+- Google のアカウント選択は、Google へ行くログインのたびに基盤が出す。プロダクトで `prompt` を付ける必要はない。
+  Keycloak にログイン済みなら Google へは行かないので、選択も出ない
 - ID トークンの署名・`iss`・`aud`・`exp` を検証する
 - ローカルのユーザーとは `iss` と `sub` の組で紐付ける。メールアドレスはキーにしない。管理画面とユーザー画面で同じ人は同じ行になる
 - **セッションは Keycloak に従わせる（AUTH-8）**: トークンはサーバ側に持ち、プロダクトのセッションには独自の期限を付けない。
