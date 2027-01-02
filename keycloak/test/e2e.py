@@ -416,6 +416,31 @@ def run():
         "id_token_hint": h_tokens["id_token"], "post_logout_redirect_uri": "http://localhost:9999/elsewhere"}))
     check("an unregistered post-logout URI is refused", out.status == 400, f"{out.status} {out.location}")
 
+    section("Google's account chooser")
+
+    def asked_google(r):
+        """The prompt Google was given, once per visit."""
+        return [urllib.parse.parse_qs(urllib.parse.urlparse(h).query).get("prompt", [None])[0]
+                for h in r.hops if f"/realms/{MOCK_REALM}/protocol/openid-connect/auth" in h]
+
+    b = Browser()
+    r = login("hanako", CONFIDENTIAL, CONFIDENTIAL_REDIRECT, browser=b)
+    check("a login asks Google to show it", r.code is not None and asked_google(r) == ["select_account"], asked_google(r))
+    status, h_tokens, _ = exchange(CONFIDENTIAL, CONFIDENTIAL_REDIRECT, r.code, r.verifier, secret)
+    r = login(None, PUBLIC, PUBLIC_REDIRECT, browser=b)
+    check("single sign-on still gets into another client without Google", r.code is not None and asked_google(r) == [],
+          f"{r.error} {r.status} {asked_google(r)}")
+    r = login(None, PUBLIC, PUBLIC_REDIRECT, browser=b, extra={"prompt": "none"})
+    check("so does a silent check (prompt=none)", r.code is not None and asked_google(r) == [], f"{r.error} {asked_google(r)}")
+    b.request("GET", f"{OIDC}/logout?" + urllib.parse.urlencode({
+        "id_token_hint": h_tokens["id_token"], "post_logout_redirect_uri": CONFIDENTIAL_LOGGED_OUT}))
+    r = login(None, PUBLIC, PUBLIC_REDIRECT, browser=b, extra={"prompt": "none"})
+    check("after a logout a silent check says login_required, without Google",
+          r.error == "login_required" and asked_google(r) == [], f"{r.error} {r.status} {asked_google(r)}")
+    r = login("hanako", CONFIDENTIAL, CONFIDENTIAL_REDIRECT, browser=b)
+    check("and the next login asks Google to show it again", r.code is not None and asked_google(r) == ["select_account"],
+          asked_google(r))
+
     section("AUTH-4 disabling a user ends their sessions")
     conf = login_ok("taro", secret=secret)
     pub = login_ok("taro", PUBLIC, PUBLIC_REDIRECT)
@@ -452,7 +477,9 @@ def run():
     t = login_ok("hanako", secret=secret)
     at, rt = jwt_claims(t["access_token"]), jwt_claims(t["refresh_token"])
     check("the access token lasts 5 minutes", at["exp"] - at["iat"] == ACCESS_TOKEN, at["exp"] - at["iat"])
-    check("the refresh token lasts as long as the SSO session (1 day)", rt["exp"] - rt["iat"] == SSO_IDLE, rt["exp"] - rt["iat"])
+    # It ends with the session, which began at the login, so it is short by the seconds since then.
+    check("the refresh token lasts as long as the SSO session (1 day)", 0 <= SSO_IDLE - (rt["exp"] - rt["iat"]) <= 5,
+          rt["exp"] - rt["iat"])
     status, body, _ = refresh(CONFIDENTIAL, t["refresh_token"], secret)
     check("a refresh within the session gives a new access token", status == 200 and "access_token" in body, f"{status} {body}")
 

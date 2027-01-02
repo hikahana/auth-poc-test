@@ -151,6 +151,7 @@ TF_VAR_client_secrets='{...}'
 `nutfes` realm へのログインを、実行委員のアカウントで確かめる。プロダクトがまだなければ、realm の
 アカウント画面 `https://<ドメイン>/realms/nutfes/account/` で確かめられる。
 
+- 「Google でログイン」を押すと、ブラウザの Google アカウントが 1 つだけでもアカウント選択が出る
 - 「Google でログイン」のあと、`….nutfes@gmail.com` なら入れる
 - それ以外の Gmail では「このメールアドレスではログインできません」になる
 - 管理画面 > `nutfes` > ユーザー に、入ったアカウントが 1 つできている
